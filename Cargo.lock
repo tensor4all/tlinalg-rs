@@ -1179,9 +1179,9 @@ dependencies = [
 
 [[package]]
 name = "strided-basic"
-version = "0.15.0"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ee5b76096b37b0cd304e6d3396a1959c58b1c17598fd1e72e62a453bb2ee312"
+checksum = "9b6585edb6444648dd714aa8bced2ad7f112e81c1aef99e442a591997b7f4c5c"
 dependencies = [
  "num-complex",
  "num-traits",
@@ -1193,9 +1193,9 @@ dependencies = [
 
 [[package]]
 name = "strided-perm"
-version = "0.15.0"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aec11d5cb220ad867434863a6fae429d3c3522727f662445cfa3e0f8b5f82a33"
+checksum = "241880019ec477932528153a687ec37b029be240c9199a721e3d7fd080abb33b"
 dependencies = [
  "strided-view",
  "thiserror 1.0.69",
@@ -1205,9 +1205,9 @@ dependencies = [
 
 [[package]]
 name = "strided-traits"
-version = "0.7.2"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "894ae73ede6508852f55968ea8bc4eaefd657c21c484e0ee41de59e69290b35d"
+checksum = "da2afbb710e563869bd82985e84bb2d214ffbd2f1d022b296c8cfd2438c6e67b"
 dependencies = [
  "num-complex",
  "num-traits",
@@ -1215,9 +1215,9 @@ dependencies = [
 
 [[package]]
 name = "strided-view"
-version = "0.8.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4aed43695230aa8277516be44e94089a5ce711fd5444ec4df148e00ea3202da9"
+checksum = "50ed517d302b6068985284c8c4aafa9f6e9c7dea5779454690711dcd1b8c79d4"
 dependencies = [
  "num-complex",
  "num-traits",
@@ -1284,6 +1284,12 @@ name = "t4a-cost"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23ab959ae1e239250950f298b1b3634f799f37d64ea9956111b7d78e3d5146f0"
+
+[[package]]
+name = "t4a-desc"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3faf22374528788c47e04804c102613a8f106758d54f410b3585bba065059cea"
 
 [[package]]
 name = "t4a-gemm"
@@ -1433,16 +1439,18 @@ dependencies = [
 
 [[package]]
 name = "tcontract"
-version = "0.13.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d6fd3e201d39a4a8ff2b8abec8e919435ba5417e55639e19634f20f03f5b8a9"
+checksum = "59545b5048703eb554466171334a1ddfb6f1f518359c2b2434d0d945c94edac0"
 dependencies = [
  "colmat",
  "num-complex",
  "num-traits",
+ "pulp",
  "strided-basic",
  "strided-view",
  "t4a-cost",
+ "t4a-desc",
  "tcontract-exec",
  "tcontract-kernel",
  "thiserror 1.0.69",
@@ -1453,7 +1461,7 @@ dependencies = [
 [[package]]
 name = "tcontract-capi"
 version = "0.1.1"
-source = "git+https://github.com/tensor4all/tcontract-rs.git?rev=ca44b476aaa7f017f59afb2807fa1fe0d4939a27#ca44b476aaa7f017f59afb2807fa1fe0d4939a27"
+source = "git+https://github.com/tensor4all/tcontract-rs.git?rev=f21adc4739c0332ebc35d73e8dba3e137130c525#f21adc4739c0332ebc35d73e8dba3e137130c525"
 dependencies = [
  "num-complex",
  "strided-view",
@@ -1464,9 +1472,9 @@ dependencies = [
 
 [[package]]
 name = "tcontract-exec"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05706e60e4e26b055438bd69fd200974339339230512111b810e04e7eed8a50d"
+checksum = "bac5bfbb7ec6427bf66f21a350d2fcbfda1d3b1b5a91c9e5184635a3b061fba2"
 dependencies = [
  "colmat",
  "t4a-cost",
@@ -1476,9 +1484,9 @@ dependencies = [
 
 [[package]]
 name = "tcontract-kernel"
-version = "0.3.1"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bc965f60442d295dad23199f770640babcac61b792a4c351b81b3d4bb09c3e6"
+checksum = "09e3d4a85bc92998715e0037c9af9dbe829ca471778e8600f97bb19f3ecf83cf"
 dependencies = [
  "num-complex",
 ]
@@ -1562,7 +1570,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tlinalg"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "colmat",
  "num-complex",
@@ -1589,7 +1597,7 @@ dependencies = [
 
 [[package]]
 name = "tlinalg-blas"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "blas-src",
  "cblas-sys",

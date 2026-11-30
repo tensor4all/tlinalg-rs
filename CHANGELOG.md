@@ -3,7 +3,40 @@
 Changes to the published `tlinalg` crate. `tlinalg-blas` is versioned separately; a release here
 names it only when its version moves.
 
-## Unreleased
+## tlinalg 0.13.0
+
+This release is **breaking** for a caller that names `strided_view` or `tcontract_exec` types. It
+changes no behaviour of the existing entry points: the sources are untouched by the dependency
+move, the test suite passes unchanged and no tolerance moved. It also ships the previously
+unreleased additive `full_piv_lu_truncated`.
+
+### Breaking: `strided-view` 0.17 and `tcontract-exec` 0.14
+
+Every entry point takes a `strided_view::RawStridedRef` / `RawStridedMut`, and every one takes a
+`tcontract_exec::Exec`. Those two crates move together, so a host that names either has to move
+with this release: `strided-view` 0.8.1 → 0.17.0 (the view crate of the strided 0.17 line;
+`strided-basic` and `strided-perm` follow to 0.17.0 through `tcontract`) and `tcontract-exec`
+0.13.0 → 0.14.0 (`tcontract` 0.15.0, `tcontract-kernel` 0.14.0). A graph that keeps tlinalg 0.12.0
+beside strided 0.17 has two `strided-basic` and two `tcontract-exec`; this release makes it one.
+`colmat` 0.34 and `threadteam` 0.6 are unchanged.
+
+The effect that motivates it is on the strided side (measured in tensor4all/tenferro-rs#2792):
+a rank-0 `broadcast_in_dim_read` into `[1048576]` goes 1278.5 → 86.6 µs and a stride-0 `select`
+44.7 → 12.1 µs. tlinalg's own kernels do not change.
+
+### Dependencies
+
+| Crate | 0.12.0 | 0.13.0 |
+| --- | --- | --- |
+| `tcontract-exec` | 0.13.0 | 0.14.0 |
+| `strided-view` | 0.8.1 | 0.17.0 |
+
+The workspace's own development pins moved with them: the `tcontract` / `tcontract-exec` /
+`tcontract-kernel` patch to 0.15.0 / 0.14.0 / 0.14.0, and the private, unpublished `tcontract-capi`
+git revision to the tcontract-rs commit `f21adc47`, tagged `v0.15.0`. That pin is only a
+dependency of the unpublished `tlinalg-capi`; the published `tlinalg` and `tlinalg-blas` manifests
+carry no git dependency. `tlinalg-blas` moves 0.6.0 → 0.7.0 for the same public `RawStridedRef`
+reason as before; nothing in its own signatures changed.
 
 ### Added: rank-truncated full-pivot LU (`full_piv_lu_truncated[_into]`)
 
