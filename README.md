@@ -22,11 +22,12 @@ library is about matrices instead of tensors.
 |---|---|
 | `tlinalg` | The faer-backed provider, with the batch-direction lane fan-out forked over the caller's `Exec` token. |
 | `tlinalg-blas` | The LAPACK/BLAS provider: vendor calls and their argument marshalling, a serial batch loop, vendor-owned threading. |
+| `tlinalg-gpu` | The GPU vendor-library provider, one Cargo feature per vendor (`cuda`: runtime-loaded cuSOLVER/cuBLAS bindings). No tensor types; the host chooses the vendor at run time. |
 | `tlinalg-testkit` | Dev-only, unpublished: provider-neutral test helpers (scalar test trait, generators, reference arithmetic, batched layouts, counting allocator). |
 | `tlinalg-parity` | Dev-only, unpublished: the same batched cases through both providers, compared gauge-aware. |
 | `tlinalg-bench` | Unpublished: Criterion benchmarks of each provider's kernels, faer vs LAPACK. |
 
-The two providers are siblings: neither depends on the other, and each owns its own vocabulary.
+The providers are siblings: none depends on another, and each owns its own vocabulary.
 The dev-only crates depend on the providers, never the other way round (`tlinalg-testkit` is only
 ever a `[dev-dependencies]` entry of a provider).
 

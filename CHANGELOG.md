@@ -1,7 +1,14 @@
 # Changelog
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is versioned separately; a release here
-names it only when its version moves.
+names it only when its version moves. `tlinalg-gpu` is versioned separately too.
+
+## tlinalg-gpu 0.1.0 (unreleased)
+
+New crate (#102). Feature `cuda`: the runtime-loaded cuSOLVER and cuBLAS bindings moved from
+tenferro-linalg, with their own `Error` (`Load`, `RuntimeState`, `ProviderStatus`) in place of the
+tensor error. No tensor types, no vendor selection, no `rocm` yet. The moved call logic is
+unchanged.
 
 ## tlinalg 0.13.0
 
