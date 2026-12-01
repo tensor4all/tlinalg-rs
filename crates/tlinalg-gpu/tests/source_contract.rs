@@ -1,5 +1,7 @@
 //! Source-text contracts of the cuSOLVER/cuBLAS binding layer. They moved here with the code from
-//! tenferro-linalg (tenferro-rs#2489, tlinalg-rs#102); the assertions are unchanged.
+//! tenferro-linalg (tenferro-rs#2489, tlinalg-rs#102). The destroy-status assertions are the original
+//! test; the symbol list gathers the assertions that were made about this file from other tests there.
+//! They are text-drift checks, not behaviour checks.
 #![cfg(feature = "cuda")]
 
 use std::path::Path;

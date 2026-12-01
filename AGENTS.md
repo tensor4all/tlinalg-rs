@@ -34,7 +34,12 @@ the shared rules were unavailable.
   over the batch, and query and acquire workspace once per call.
 * `tlinalg-gpu` is the vendor-library provider, one Cargo feature per vendor (`cuda` now). Features
   are additive and nothing here picks a vendor with `cfg(not(feature = ...))`; the host chooses at
-  run time. It owns its `Error` and has no tensor types. A vendor trait is added when a second
+  run time. It owns its `Error` and has no tensor types. Its `vendor/*` modules mirror the vendor
+  APIs one routine per wrapper (per-matrix, `unsafe` or raw-pointer): they are the binding layer,
+  exempt from the batched-entry-point rule above, which governs the providers' algorithm surface.
+  `TENFERRO_CUSOLVER_PATH` / `TENFERRO_CUBLAS_PATH` and the `tenferro-linalg:` log prefix are kept
+  as moved, so deployments do not change; renaming them is a decision for before 0.1.0 is
+  published. A vendor trait is added when a second
   vendor shapes it, not before.
 * Keep SIMD and reusable strided kernels in `strided-rs`, not here.
 * Do not add a provider registry, autotuner, or automatic provider switching. Implementations are
