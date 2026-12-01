@@ -17,7 +17,8 @@ This file only records what is specific to `tlinalg-rs`:
   `tlinalg-blas/provider-inject` (whose symbol set exports `?gesvd` but not `?gesdd`). `clippy` lints default features
   and the `provider-inject` set. `link-openblas` builds OpenBLAS from source through `openblas-src`, so no system
   package is needed; `--all-features` is not a lane here. `tlinalg-gpu` has its own lanes: `clippy`, `test` and `doc` with
-  `--features cuda` (runtime-loaded, so no CUDA toolkit is needed); its `#[ignore]` tests need a CUDA toolkit.
+  `--features cuda`, `--features rocm` and `--features cuda,rocm` (runtime-loaded, so neither a CUDA toolkit nor ROCm is needed);
+  its `#[ignore]` tests need a CUDA toolkit or an AMD device with ROCm (`tests/rocm_device.rs`: `--ignored`).
 - **Platforms claimed**: `ubuntu-latest` for the linked tests (fmt, `deny`, clippy and `doc` also run there) and
   `macos-latest` for the unlinked run, where the LAPACK tests are skipped, and for the Accelerate SVD suite. macOS is
   validated nightly, and on demand via `workflow_dispatch`, not per PR: The `schedule` trigger of `ci.yml` (and `workflow_dispatch`) adds the macOS rows; they are not run per PR, because macOS runners are costly and limited to five concurrent jobs across the organization. A failing scheduled run files an issue.

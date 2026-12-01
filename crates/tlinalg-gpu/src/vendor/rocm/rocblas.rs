@@ -265,7 +265,7 @@ impl Drop for RocblasHandle {
         // SAFETY: `raw` is a live handle, destroyed once.
         let status = unsafe { (self.lib.vtable.destroy)(self.raw) };
         if status != ROCBLAS_STATUS_SUCCESS {
-            eprintln!("tlinalg-gpu: rocblas_destroy_handle returned status {status}");
+            eprintln!("tenferro-linalg: rocblas_destroy_handle returned status {status}");
         }
     }
 }

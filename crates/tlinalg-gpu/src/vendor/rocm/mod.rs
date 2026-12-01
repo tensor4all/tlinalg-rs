@@ -13,7 +13,10 @@
 //!
 //! rocSOLVER's `info` argument is a **device** pointer: a kernel writes it. Passing a host address
 //! does not return an error; the GPU faults and the HIP runtime then waits forever. [`DeviceInfo`]
-//! makes that class part of the signature, so a host pointer cannot be passed by accident.
+//! makes that class part of the signature for `info`, so a host pointer cannot be passed there by
+//! accident. The other pointer arguments (`a`, `ipiv`, `tau`, the GEMM operands) are device
+//! pointers of the same class but stay raw `unsafe` arguments, as in `vendor::cuda`; their safety
+//! contract says so.
 
 use std::ffi::c_void;
 
