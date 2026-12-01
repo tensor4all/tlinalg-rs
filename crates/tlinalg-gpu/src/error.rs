@@ -5,7 +5,9 @@ use crate::vendor::cuda::cusolver::LoadError;
 
 /// A failure at the vendor-library boundary.
 ///
-/// Every variant names the `op` the caller was running, so the host can attribute it.
+/// Every variant carries an `op` label. Most are the operation the call site passed in; a few
+/// load paths keep the module-level label they had before the move (`cuda_linalg`,
+/// `triangular_solve`), so a host should not attribute a load failure to one routine by it.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {

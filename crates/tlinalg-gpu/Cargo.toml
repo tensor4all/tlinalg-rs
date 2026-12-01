@@ -1,6 +1,9 @@
 [package]
 name = "tlinalg-gpu"
 description = "GPU vendor-library (cuSOLVER/cuBLAS) tensor-free linear algebra bindings for the Tensor4all stack."
+keywords = ["linear-algebra", "gpu", "cuda", "cusolver", "cublas"]
+categories = ["mathematics", "science"]
+documentation = "https://docs.rs/tlinalg-gpu"
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -8,6 +11,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 publish = true
+
+[package.metadata.docs.rs]
+features = ["cuda"]
 
 [features]
 default = []

@@ -4003,12 +4003,13 @@ pub struct CudaLinalgHandles {
     cublas: CublasHandle,
 }
 
-// SAFETY: a handle bundle is only reachable through `&mut CudaEngine`, which is `!Sync` and hands
-// out one session at a time on the calling thread, so no two threads use these handles at once. The
-// runtime's extension cache requires `Send + Sync` of the values it stores; that requirement is
-// about moving the value between threads, not about sharing the raw pointers.
+// SAFETY: the bundle owns two opaque native handles that stay tied to their loaded libraries, so
+// moving it to another thread is sound as long as the caller sets the CUDA context and stream
+// before use. It is deliberately NOT `Sync`: cuSOLVER and cuBLAS handles are not reentrant, so
+// two threads must never use one handle at once, and this crate cannot enforce that. A host that
+// must store the bundle where `Sync` is required has to supply that argument itself (tenferro
+// does, through the `!Sync` engine that owns every use).
 unsafe impl Send for CudaLinalgHandles {}
-unsafe impl Sync for CudaLinalgHandles {}
 
 impl fmt::Debug for CudaLinalgHandles {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
