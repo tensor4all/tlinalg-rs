@@ -1,10 +1,10 @@
 [package]
 name = "tlinalg-gpu"
-description = "GPU vendor-library (cuSOLVER/cuBLAS) tensor-free linear algebra bindings for the Tensor4all stack."
-keywords = ["linear-algebra", "gpu", "cuda", "cusolver", "cublas"]
+description = "GPU vendor-library (cuSOLVER/cuBLAS, rocSOLVER/rocBLAS) tensor-free linear algebra bindings for the Tensor4all stack."
+keywords = ["linear-algebra", "gpu", "cuda", "rocm", "cusolver"]
 categories = ["mathematics", "science"]
 documentation = "https://docs.rs/tlinalg-gpu"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,13 +13,17 @@ repository.workspace = true
 publish = true
 
 [package.metadata.docs.rs]
-features = ["cuda"]
+features = ["cuda", "rocm"]
 
 [features]
 default = []
 # cuSOLVER and cuBLAS, opened with `libloading` at run time. Building with this feature needs no CUDA
 # toolkit and links no CUDA library; the vendor libraries are looked up when first used.
 cuda = ["dep:libloading", "dep:num-complex"]
+# rocSOLVER and rocBLAS (and the HIP runtime's device query), opened with `libloading` at run time
+# through the same loader as `cuda`. Building with this feature needs no ROCm installation and links
+# no ROCm library. It is additive with `cuda`: the two never disable or reroute each other.
+rocm = ["dep:libloading", "dep:num-complex"]
 
 [dependencies]
 libloading = { version = "0.8", optional = true }

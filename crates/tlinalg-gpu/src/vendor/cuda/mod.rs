@@ -14,15 +14,18 @@ pub mod cusolver;
 #[cfg(test)]
 mod tests;
 
-/// The search paths for one library: the colon-separated `env_var` when it is set, else
-/// `default_paths`.
-fn library_search_paths(env_var: &str, default_paths: &[&str]) -> Vec<String> {
-    if let Ok(val) = std::env::var(env_var) {
-        val.split(':')
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect()
-    } else {
-        default_paths.iter().map(|s| s.to_string()).collect()
+/// Whether this machine can run the CUDA provider: cuSOLVER and cuBLAS load. Touches no other
+/// vendor's library.
+///
+/// Device enumeration belongs to the host's runtime crate, so this does not claim a device.
+pub fn probe() -> super::Availability {
+    use cusolver::{CublasLibrary, CusolverLibrary};
+    match (CusolverLibrary::load(), CublasLibrary::load()) {
+        (Ok(_), Ok(_)) => super::Availability::Available {
+            detail: "cuSOLVER and cuBLAS load".to_owned(),
+        },
+        (Err(e), _) | (_, Err(e)) => super::Availability::Unavailable {
+            reason: e.to_string(),
+        },
     }
 }

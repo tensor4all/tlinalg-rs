@@ -3,7 +3,17 @@
 Changes to the published `tlinalg` crate. `tlinalg-blas` is versioned separately; a release here
 names it only when its version moves. `tlinalg-gpu` is versioned separately too.
 
-## tlinalg-gpu 0.1.0 (unreleased)
+## tlinalg-gpu 0.1.1 (unreleased)
+
+Feature `rocm` (tenferro-rs#2489, M3): runtime-loaded rocBLAS and rocSOLVER (`vendor::rocm`:
+handles, GEMM for the four dtypes, `potrf` / `getrf` / `geqrf`) with a HIP runtime device-count
+query, no ROCm library linked at build time. Additive with `cuda`. The library-opening code and
+`LoadError` moved into a shared `vendor::loader` that both vendors call (behaviour and the
+`cuda::cusolver::LoadError` path unchanged), and each vendor reports `probe()` -> `Availability`;
+the crate still does not choose between vendors. rocSOLVER's `info` is typed as a device pointer
+(`DeviceInfo`): a host address hangs the GPU instead of returning an error. No kernel is ported.
+
+## tlinalg-gpu 0.1.0
 
 New crate (#102). Feature `cuda`: the runtime-loaded cuSOLVER and cuBLAS bindings moved from
 tenferro-linalg, with their own `Error` (`Load`, `RuntimeState`, `ProviderStatus`) in place of the

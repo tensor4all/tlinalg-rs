@@ -1,7 +1,7 @@
 //! The error vocabulary of this crate. It carries no tensor types: a host adapts it to its own.
 
-#[cfg(feature = "cuda")]
-use crate::vendor::cuda::cusolver::LoadError;
+#[cfg(any(feature = "cuda", feature = "rocm"))]
+use crate::vendor::loader::LoadError;
 
 /// A failure at the vendor-library boundary.
 ///
@@ -12,7 +12,7 @@ use crate::vendor::cuda::cusolver::LoadError;
 #[non_exhaustive]
 pub enum Error {
     /// A vendor library or one of its required symbols could not be loaded.
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
     #[error("{op}: {source}")]
     Load {
         /// The operation that needed the library.
@@ -50,13 +50,13 @@ impl Error {
     #[must_use]
     pub fn op(&self) -> &'static str {
         match self {
-            #[cfg(feature = "cuda")]
+            #[cfg(any(feature = "cuda", feature = "rocm"))]
             Self::Load { op, .. } => op,
             Self::RuntimeState { op, .. } | Self::ProviderStatus { op, .. } => op,
         }
     }
 
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
     pub(crate) fn load(op: &'static str, source: impl Into<LoadError>) -> Self {
         Self::Load {
             op,
@@ -72,7 +72,7 @@ impl Error {
         }
     }
 
-    #[cfg(feature = "cuda")]
+    #[cfg(any(feature = "cuda", feature = "rocm"))]
     pub(crate) fn provider_status(
         op: &'static str,
         library: &'static str,
