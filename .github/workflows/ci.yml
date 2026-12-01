@@ -64,6 +64,8 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy --workspace --all-targets --features tlinalg-blas/link-openblas,tlinalg-blas/provider-inject,tlinalg-parity/link-openblas,tlinalg-bench/link-openblas -- -D warnings
+      # The vendor bindings are runtime-loaded: this builds with no CUDA toolkit installed.
+      - run: cargo clippy -p tlinalg-gpu --all-targets --features cuda -- -D warnings
 
       - if: github.event_name == 'push'
         uses: actions/cache/save@v4
@@ -96,6 +98,8 @@ jobs:
       # prerequisite tcontract-capi documents for its own C test).
       - run: cargo build --profile ci -p tlinalg-capi
       - run: cargo test --workspace --profile ci --features tlinalg-blas/link-openblas,tlinalg-parity/link-openblas
+      # Host-only tests (stub library, capability rules); the `#[ignore]` ones need a CUDA toolkit.
+      - run: cargo test -p tlinalg-gpu --profile ci --features cuda
       # The injected symbol set exports ?gesvd but not ?gesdd, so the other driver has to be
       # exercised too; OpenBLAS provides both symbols.
       - run: cargo test --workspace --profile ci --features tlinalg-blas/link-openblas,tlinalg-blas/provider-inject,tlinalg-parity/link-openblas

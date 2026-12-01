@@ -1,0 +1,24 @@
+[package]
+name = "tlinalg-gpu"
+description = "GPU vendor-library (cuSOLVER/cuBLAS) tensor-free linear algebra bindings for the Tensor4all stack."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = true
+
+[features]
+default = []
+# cuSOLVER and cuBLAS, opened with `libloading` at run time. Building with this feature needs no CUDA
+# toolkit and links no CUDA library; the vendor libraries are looked up when first used.
+cuda = ["dep:libloading", "dep:num-complex"]
+
+[dependencies]
+libloading = { version = "0.8", optional = true }
+num-complex = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -32,6 +32,10 @@ the shared rules were unavailable.
 * `tlinalg-blas` owns its vocabulary (`Error`, `Op`, `Workspace`, `IndexWorkspace`, `Scalar`).
   Its entry points take no parallelism token (LAPACK and BLAS own their threading), loop serially
   over the batch, and query and acquire workspace once per call.
+* `tlinalg-gpu` is the vendor-library provider, one Cargo feature per vendor (`cuda` now). Features
+  are additive and nothing here picks a vendor with `cfg(not(feature = ...))`; the host chooses at
+  run time. It owns its `Error` and has no tensor types. A vendor trait is added when a second
+  vendor shapes it, not before.
 * Keep SIMD and reusable strided kernels in `strided-rs`, not here.
 * Do not add a provider registry, autotuner, or automatic provider switching. Implementations are
   selected by the host.

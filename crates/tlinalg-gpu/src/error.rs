@@ -1,0 +1,89 @@
+//! The error vocabulary of this crate. It carries no tensor types: a host adapts it to its own.
+
+#[cfg(feature = "cuda")]
+use crate::vendor::cuda::cusolver::LoadError;
+
+/// A failure at the vendor-library boundary.
+///
+/// Every variant names the `op` the caller was running, so the host can attribute it.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// A vendor library or one of its required symbols could not be loaded.
+    #[cfg(feature = "cuda")]
+    #[error("{op}: {source}")]
+    Load {
+        /// The operation that needed the library.
+        op: &'static str,
+        /// What failed to load.
+        #[source]
+        source: LoadError,
+    },
+    /// The loaded library does not offer what the call needs (for example an optional symbol that
+    /// an older release does not export).
+    #[error("{op}: {detail}")]
+    RuntimeState {
+        /// The operation that was refused.
+        op: &'static str,
+        /// What is missing.
+        detail: String,
+    },
+    /// A vendor routine returned a non-success status.
+    #[error("{op}: {library} call {call} returned status {status}")]
+    ProviderStatus {
+        /// The operation that made the call.
+        op: &'static str,
+        /// The vendor library, for example `cuSOLVER`.
+        library: &'static str,
+        /// The routine that failed.
+        call: &'static str,
+        /// The raw status the routine returned.
+        status: i32,
+    },
+}
+
+impl Error {
+    /// The operation the failure belongs to.
+    #[must_use]
+    pub fn op(&self) -> &'static str {
+        match self {
+            #[cfg(feature = "cuda")]
+            Self::Load { op, .. } => op,
+            Self::RuntimeState { op, .. } | Self::ProviderStatus { op, .. } => op,
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn load(op: &'static str, source: impl Into<LoadError>) -> Self {
+        Self::Load {
+            op,
+            source: source.into(),
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn runtime_state(op: &'static str, detail: impl Into<String>) -> Self {
+        Self::RuntimeState {
+            op,
+            detail: detail.into(),
+        }
+    }
+
+    #[cfg(feature = "cuda")]
+    pub(crate) fn provider_status(
+        op: &'static str,
+        library: &'static str,
+        call: &'static str,
+        status: i32,
+    ) -> Self {
+        Self::ProviderStatus {
+            op,
+            library,
+            call,
+            status,
+        }
+    }
+}
+
+/// Result type of this crate.
+pub type Result<T> = std::result::Result<T, Error>;

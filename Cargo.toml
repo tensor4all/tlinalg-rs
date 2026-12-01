@@ -2,6 +2,7 @@
 members = [
     "crates/tlinalg",
     "crates/tlinalg-blas",
+    "crates/tlinalg-gpu",
     "crates/tlinalg-capi",
     "crates/tlinalg-testkit",
     "crates/tlinalg-parity",
