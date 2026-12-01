@@ -1,7 +1,7 @@
 //! GPU vendor-library provider for the Tensor4all stack: tensor-free bindings to the solver and BLAS
 //! libraries of each GPU vendor, one Cargo feature per vendor.
 //!
-//! * `cuda` — cuSOLVER and cuBLAS, loaded at run time ([`vendor::cuda`]).
+//! * `cuda` — cuSOLVER and cuBLAS, loaded at run time (`vendor::cuda`).
 //!
 //! The crate knows device pointers, streams, extents and strides. It does not know a tensor type,
 //! and it does not choose between vendors: the host decides which vendor a call goes to, from what
