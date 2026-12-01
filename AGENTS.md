@@ -32,12 +32,12 @@ the shared rules were unavailable.
 * `tlinalg-blas` owns its vocabulary (`Error`, `Op`, `Workspace`, `IndexWorkspace`, `Scalar`).
   Its entry points take no parallelism token (LAPACK and BLAS own their threading), loop serially
   over the batch, and query and acquire workspace once per call.
-* `tlinalg-gpu` is the vendor-library provider, one Cargo feature per vendor (`cuda` now). Features
+* `tlinalg-gpu` is the vendor-library provider, one Cargo feature per vendor (`cuda`, `rocm`). The vendors share one loader (`vendor/loader.rs`); each vendor module reports its own availability through `probe()`, and the host does the selecting. Features
   are additive and nothing here picks a vendor with `cfg(not(feature = ...))`; the host chooses at
   run time. It owns its `Error` and has no tensor types. Its `vendor/*` modules mirror the vendor
   APIs one routine per wrapper (per-matrix, `unsafe` or raw-pointer): they are the binding layer,
   exempt from the batched-entry-point rule above, which governs the providers' algorithm surface.
-  `TENFERRO_CUSOLVER_PATH` / `TENFERRO_CUBLAS_PATH` and the `tenferro-linalg:` log prefix are kept
+  `TENFERRO_CUSOLVER_PATH` / `TENFERRO_CUBLAS_PATH` (and `TENFERRO_HIP_PATH` / `TENFERRO_ROCBLAS_PATH` / `TENFERRO_ROCSOLVER_PATH` for `rocm`) and the `tenferro-linalg:` log prefix are kept
   as moved, so deployments do not change; renaming them is a decision for before 0.1.0 is
   published. A vendor trait is added when a second
   vendor shapes it, not before.

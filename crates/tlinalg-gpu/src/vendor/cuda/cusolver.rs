@@ -10,45 +10,33 @@ use crate::{Error, Result};
 use libloading::Library;
 use num_complex::{Complex32, Complex64};
 
-use super::library_search_paths;
+use crate::vendor::loader::{open_first, LibrarySpec};
 
-/// Default cuSOLVER search paths. Override with `TENFERRO_CUSOLVER_PATH` env var.
-const CUSOLVER_DEFAULT_PATHS: &[&str] = &[
-    "libcusolver.so.12",
-    "libcusolver.so.11",
-    "/usr/lib/x86_64-linux-gnu/libcusolver.so.11",
-    "libcusolver.so",
-];
-/// Default cuBLAS search paths. Override with `TENFERRO_CUBLAS_PATH` env var.
-const CUBLAS_DEFAULT_PATHS: &[&str] = &[
-    "libcublas.so.12",
-    "libcublas.so",
-    "/usr/lib/x86_64-linux-gnu/libcublas.so",
-];
+/// cuSOLVER: default search paths, overridden by `TENFERRO_CUSOLVER_PATH`.
+const CUSOLVER_SPEC: LibrarySpec = LibrarySpec {
+    library: "cuSOLVER",
+    op: "cuda_linalg",
+    env_var: "TENFERRO_CUSOLVER_PATH",
+    default_paths: &[
+        "libcusolver.so.12",
+        "libcusolver.so.11",
+        "/usr/lib/x86_64-linux-gnu/libcusolver.so.11",
+        "libcusolver.so",
+    ],
+};
+/// cuBLAS: default search paths, overridden by `TENFERRO_CUBLAS_PATH`.
+const CUBLAS_SPEC: LibrarySpec = LibrarySpec {
+    library: "cuBLAS",
+    op: "triangular_solve",
+    env_var: "TENFERRO_CUBLAS_PATH",
+    default_paths: &[
+        "libcublas.so.12",
+        "libcublas.so",
+        "/usr/lib/x86_64-linux-gnu/libcublas.so",
+    ],
+};
 
-/// Why a vendor library or one of its symbols could not be loaded.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum LoadError {
-    #[error("failed to load {library} symbol {name}: {source}")]
-    Symbol {
-        library: &'static str,
-        name: String,
-        #[source]
-        source: libloading::Error,
-    },
-    #[error("failed to load {library} library (tried {paths}): {source}; attempts: {attempts}")]
-    Library {
-        library: &'static str,
-        paths: String,
-        attempts: String,
-        #[source]
-        source: libloading::Error,
-    },
-    /// No search path was configured for the library.
-    #[error(transparent)]
-    Io(#[from] std::io::Error),
-}
+pub use crate::vendor::loader::LoadError;
 
 pub type CusolverDnHandleRaw = *mut c_void;
 pub type CublasHandleRaw = *mut c_void;
@@ -1578,65 +1566,34 @@ impl CusolverLibrary {
     }
 
     fn load_uncached() -> Result<Arc<Self>> {
-        let paths = library_search_paths("TENFERRO_CUSOLVER_PATH", CUSOLVER_DEFAULT_PATHS);
-        let mut errors = Vec::new();
-        let mut last_source = None;
-        for path in &paths {
-            let lib = match unsafe { Library::new(path) } {
-                Ok(lib) => lib,
-                Err(err) => {
-                    errors.push(format!("{path}: {err}"));
-                    last_source = Some(err);
-                    continue;
-                }
-            };
-            let vtable = unsafe { CusolverVtable::load(&lib) }?;
-            // Query version if available
-            let version = unsafe {
-                if let Ok(get_ver) = lib.get::<GetVersionFn>(b"cusolverGetVersion\0") {
-                    let mut ver = 0i32;
-                    (*get_ver)(&mut ver);
-                    ver
-                } else {
-                    0
-                }
-            };
-            // Version is retained for the batched-eigh capability decision and
-            // for the open-time fallback log.
-            if !xsyev_batched_available(version, vtable.batched_eigh_resolved()) {
-                eprintln!(
-                    "tenferro-linalg: cuSOLVER {}.{}.{}: batched eigh unavailable, \
-                     using per-matrix syevd",
-                    version / 1000,
-                    version % 1000 / 100,
-                    version % 100,
-                );
+        let lib = open_first(&CUSOLVER_SPEC)?;
+        let vtable = unsafe { CusolverVtable::load(&lib) }?;
+        // Query version if available
+        let version = unsafe {
+            if let Ok(get_ver) = lib.get::<GetVersionFn>(b"cusolverGetVersion\0") {
+                let mut ver = 0i32;
+                (*get_ver)(&mut ver);
+                ver
+            } else {
+                0
             }
-            return Ok(Arc::new(Self {
-                _lib: lib,
-                vtable,
-                version,
-            }));
+        };
+        // Version is retained for the batched-eigh capability decision and
+        // for the open-time fallback log.
+        if !xsyev_batched_available(version, vtable.batched_eigh_resolved()) {
+            eprintln!(
+                "tenferro-linalg: cuSOLVER {}.{}.{}: batched eigh unavailable, \
+                 using per-matrix syevd",
+                version / 1000,
+                version % 1000 / 100,
+                version % 100,
+            );
         }
-
-        match last_source {
-            Some(source) => Err(Error::load(
-                "cuda_linalg",
-                LoadError::Library {
-                    library: "cuSOLVER",
-                    paths: paths.join(", "),
-                    attempts: errors.join("; "),
-                    source,
-                },
-            )),
-            None => Err(Error::load(
-                "cuda_linalg",
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "no cuSOLVER library search paths configured",
-                ),
-            )),
-        }
+        Ok(Arc::new(Self {
+            _lib: lib,
+            vtable,
+            version,
+        }))
     }
 
     /// Whether this library can diagonalise a whole batch in one launch.
@@ -1690,40 +1647,9 @@ impl CublasLibrary {
     }
 
     fn load_uncached() -> Result<Arc<Self>> {
-        let paths = library_search_paths("TENFERRO_CUBLAS_PATH", CUBLAS_DEFAULT_PATHS);
-        let mut errors = Vec::new();
-        let mut last_source = None;
-        for path in &paths {
-            let lib = match unsafe { Library::new(path) } {
-                Ok(lib) => lib,
-                Err(err) => {
-                    errors.push(format!("{path}: {err}"));
-                    last_source = Some(err);
-                    continue;
-                }
-            };
-            let vtable = unsafe { CublasVtable::load(&lib) }?;
-            return Ok(Arc::new(Self { _lib: lib, vtable }));
-        }
-
-        match last_source {
-            Some(source) => Err(Error::load(
-                "triangular_solve",
-                LoadError::Library {
-                    library: "cuBLAS",
-                    paths: paths.join(", "),
-                    attempts: errors.join("; "),
-                    source,
-                },
-            )),
-            None => Err(Error::load(
-                "triangular_solve",
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "no cuBLAS library search paths configured",
-                ),
-            )),
-        }
+        let lib = open_first(&CUBLAS_SPEC)?;
+        let vtable = unsafe { CublasVtable::load(&lib) }?;
+        Ok(Arc::new(Self { _lib: lib, vtable }))
     }
 
     fn check_status(
