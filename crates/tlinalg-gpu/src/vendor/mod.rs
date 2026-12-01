@@ -5,7 +5,7 @@
 //! module answers [`Availability`] for itself (`cuda::probe`, `rocm::probe`), touching only its own
 //! libraries, and the host decides what to do with the answers.
 //!
-//! The shared seam is [`loader`] (when any vendor feature is on): how a library is found, opened and
+//! The shared seam is `loader` (when any vendor feature is on): how a library is found, opened and
 //! reported. `cuda` and `rocm` both call it; neither carries its own copy.
 
 #[cfg(any(feature = "cuda", feature = "rocm"))]
