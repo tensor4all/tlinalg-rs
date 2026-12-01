@@ -165,6 +165,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --no-deps
+      - run: cargo doc -p tlinalg-gpu --features cuda --no-deps
 
   # Only the scheduled run has macOS rows, so a failure there is the macOS signal PR CI no longer
   # gives. One rolling issue, found by title. Manual dispatches report in the run only.

@@ -43,7 +43,8 @@ pub enum Error {
 }
 
 impl Error {
-    /// The operation the failure belongs to.
+    /// The operation label the call site passed in (a few load paths use a module-level label such as
+    /// `cuda_linalg`, as before the move).
     #[must_use]
     pub fn op(&self) -> &'static str {
         match self {

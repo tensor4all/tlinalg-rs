@@ -1893,7 +1893,7 @@ impl CusolverDnHandle {
     ///
     /// # Errors
     ///
-    /// Returns `Error::IoSource` with the typed `LoadError` when
+    /// Returns [`Error::Load`] carrying a [`LoadError`] when
     /// the shared library or a required symbol cannot be loaded, and
     /// [`Error::ProviderStatus`] when `cusolverDnCreate` rejects handle creation.
     pub fn load() -> Result<Self> {
@@ -3719,7 +3719,7 @@ impl CublasHandle {
     ///
     /// # Errors
     ///
-    /// Returns `Error::IoSource` with the typed `LoadError` when
+    /// Returns [`Error::Load`] carrying a [`LoadError`] when
     /// the shared library or required symbol cannot be loaded, and
     /// [`Error::ProviderStatus`] when `cublasCreate_v2` rejects handle creation.
     pub fn load() -> Result<Self> {
@@ -4024,7 +4024,7 @@ impl CudaLinalgHandles {
     ///
     /// # Errors
     ///
-    /// Returns the typed `Error::IoSource` from either dynamic-library load,
+    /// Returns the typed [`Error::Load`] from either dynamic-library load,
     /// or [`Error::ProviderStatus`] from native handle creation.
     pub fn load() -> Result<Self> {
         Ok(Self {

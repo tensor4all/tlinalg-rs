@@ -5,6 +5,10 @@
 //! failure. Availability is therefore a run-time question that the consumer asks, not a property of
 //! the machine that built this crate.
 
+// The raw ABI mirror (handles, enums, one wrapper per vendor routine) is documented by the vendor
+// headers; the per-item docs that exist are the contracts this crate adds. Removing this allow means
+// documenting each routine wrapper and is a separate piece of work.
+#[allow(missing_docs)]
 pub mod cusolver;
 
 #[cfg(test)]

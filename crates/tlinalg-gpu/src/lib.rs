@@ -11,6 +11,8 @@
 //! here yet; a vendor trait is added when a second vendor gives it a second implementation to be
 //! shaped by.
 
+#![warn(missing_docs)]
+
 mod error;
 pub mod vendor;
 
