@@ -693,27 +693,32 @@ fn full_piv_lu<T: BenchScalar>(
         let a = Batch::<T>::general(m, n, batch);
         let (mut p, mut l, mut u, mut q, mut parity) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let lapack = lapack_row!({
-            let a = &a;
-            let mut ws = RecyclingWorkspace::default();
-            let (mut p, mut l, mut u, mut q, mut parity) =
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            move || {
-                tlinalg_blas::full_piv_lu::full_piv_lu(
-                    tlinalg_blas::Op::FullPivLu,
-                    a.view(),
-                    tlinalg_blas::full_piv_lu::FullPivLuOutputs {
-                        p: &mut p,
-                        l: &mut l,
-                        u: &mut u,
-                        q: &mut q,
-                        parity: &mut parity,
-                    },
-                    &mut ws,
-                )
-                .unwrap()
-            }
-        });
+        // `tlinalg_blas::full_piv_lu` is square-only, so rectangular cases bench faer alone.
+        let lapack = if m == n {
+            lapack_row!({
+                let a = &a;
+                let mut ws = RecyclingWorkspace::default();
+                let (mut p, mut l, mut u, mut q, mut parity) =
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                move || {
+                    tlinalg_blas::full_piv_lu::full_piv_lu(
+                        tlinalg_blas::Op::FullPivLu,
+                        a.view(),
+                        tlinalg_blas::full_piv_lu::FullPivLuOutputs {
+                            p: &mut p,
+                            l: &mut l,
+                            u: &mut u,
+                            q: &mut q,
+                            parity: &mut parity,
+                        },
+                        &mut ws,
+                    )
+                    .unwrap()
+                }
+            })
+        } else {
+            None
+        };
         rows(
             &mut g,
             env,

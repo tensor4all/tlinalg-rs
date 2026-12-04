@@ -82,11 +82,19 @@ pub fn applicable(family: &str, c: Case) -> bool {
         | "triangular_solve" | "eigh" | "eigvalsh" | "eig" | "eigvals" | "full_piv_lu_solve" => {
             c.m == c.n
         }
-        // `full_piv_lu` takes rectangular `m x n`; `full_piv_lu_solve` rejects it.
+        // The faer `full_piv_lu` takes rectangular `m x n`; `full_piv_lu_solve` rejects it. The
+        // LAPACK provider's `tlinalg_blas::full_piv_lu` is square-only: see `vendor_applicable`.
         "full_piv_lu" | "householder_factor" | "householder_apply" | "qr" | "rank_revealing_qr"
         | "svd_thin" | "svd_full" | "svd_values" => true,
         _ => false,
     }
+}
+
+/// Whether the vendor (LAPACK) row accepts this shape: [`applicable`], except that
+/// `tlinalg_blas::full_piv_lu` is square-only, so a rectangular `full_piv_lu` case is a declared
+/// skip for the vendor row while the faer rows still run it.
+pub fn vendor_applicable(family: &str, c: Case) -> bool {
+    applicable(family, c) && (family != "full_piv_lu" || c.m == c.n)
 }
 
 impl fmt::Display for Case {
@@ -108,5 +116,16 @@ mod tests {
         }
         let sq = case(32, 32);
         assert!(applicable("full_piv_lu", sq) && applicable("full_piv_lu_solve", sq));
+    }
+
+    #[test]
+    fn vendor_full_piv_lu_is_square_only() {
+        let case = |m, n| Case { m, n, batch: 1 };
+        assert!(!vendor_applicable("full_piv_lu", case(48, 32)));
+        assert!(!vendor_applicable("full_piv_lu", case(32, 48)));
+        assert!(vendor_applicable("full_piv_lu", case(32, 32)));
+        // Other families are unchanged.
+        assert!(vendor_applicable("qr", case(48, 32)));
+        assert!(!vendor_applicable("full_piv_lu_solve", case(48, 32)));
     }
 }

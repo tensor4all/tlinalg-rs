@@ -163,3 +163,128 @@ fn solve_and_eigen_negative_controls_reject() {
     zero[0] = Complex64::new(0., 0.);
     assert!(check_eigen(&a, &w, &zero, c, 1e-10).is_err());
 }
+
+/// A consistent full-pivot LU of known parity, `A = Pᵀ (L U) Q`, so `P A Qᵀ = L U` holds exactly.
+/// `P` swaps rows 0 and 1 (parity -1) and `Q` is a 3-cycle (parity +1), so the product is -1.
+struct FullFixture {
+    c: Case,
+    a: Vec<Complex64>,
+    p: Vec<Complex64>,
+    l: Vec<Complex64>,
+    u: Vec<Complex64>,
+    q: Vec<Complex64>,
+    parity: Vec<Complex64>,
+}
+
+fn perm_matrix(perm: &[usize]) -> Vec<Complex64> {
+    let n = perm.len();
+    let mut out = vec![ZERO; n * n];
+    for (row, &col) in perm.iter().enumerate() {
+        out[row + col * n] = Complex64::new(1., 0.);
+    }
+    out
+}
+
+fn transpose(a: &[Complex64], n: usize) -> Vec<Complex64> {
+    let mut out = vec![ZERO; n * n];
+    for i in 0..n {
+        for j in 0..n {
+            out[j + i * n] = a[i + j * n];
+        }
+    }
+    out
+}
+
+fn full_fixture(m: usize, n: usize, batch: usize) -> FullFixture {
+    let k = m.min(n);
+    let mut perm_p: Vec<usize> = (0..m).collect();
+    perm_p.swap(0, 1);
+    let mut perm_q: Vec<usize> = (0..n).collect();
+    perm_q[..3].rotate_left(1);
+    let (pm, qm) = (perm_matrix(&perm_p), perm_matrix(&perm_q));
+    let mut f = FullFixture {
+        c: Case { m, n, batch },
+        a: vec![],
+        p: vec![],
+        l: vec![],
+        u: vec![],
+        q: vec![],
+        parity: vec![],
+    };
+    for b in 0..batch {
+        let l = fill(m * k, 0.3 + b as f64);
+        let u = fill(k * n, 1.7 + b as f64);
+        let lu = gemm_oracle(m, k, &l, &u, k, false, n);
+        let pt_lu = gemm_oracle(m, m, &transpose(&pm, m), &lu, m, false, n);
+        let a = gemm_oracle(m, n, &pt_lu, &qm, n, false, n);
+        f.a.extend(a);
+        f.p.extend(pm.iter().copied());
+        f.l.extend(l);
+        f.u.extend(u);
+        f.q.extend(qm.iter().copied());
+        f.parity.push(Complex64::new(-1., 0.));
+    }
+    f
+}
+
+fn run_full(f: &FullFixture) -> Result<f64, String> {
+    check_full(&f.a, &f.p, &f.l, &f.u, &f.q, &f.parity, f.c, 1e-9)
+}
+
+#[test]
+fn check_full_accepts_square_tall_wide_and_batched() {
+    for (m, n, batch) in [(4, 4, 1), (5, 3, 1), (3, 5, 1), (5, 3, 2), (3, 6, 3)] {
+        let f = full_fixture(m, n, batch);
+        let r = run_full(&f).unwrap_or_else(|e| panic!("{m}x{n}xb{batch}: {e}"));
+        assert!(r < 1e-9, "{m}x{n}xb{batch}: residual {r}");
+    }
+}
+
+#[test]
+fn check_full_rejects_a_perturbed_factor_in_any_batch_item() {
+    for (m, n, batch) in [(4, 4, 1), (5, 3, 2), (3, 5, 2)] {
+        let k = m.min(n);
+        let last = batch - 1;
+        let mut f = full_fixture(m, n, batch);
+        f.l[last * m * k + 1] += Complex64::new(0.5, 0.);
+        assert!(run_full(&f).is_err(), "L {m}x{n}xb{batch}");
+        let mut f = full_fixture(m, n, batch);
+        f.u[last * k * n + k * n - 1] += Complex64::new(0., 0.5);
+        assert!(run_full(&f).is_err(), "U {m}x{n}xb{batch}");
+    }
+}
+
+#[test]
+fn check_full_rejects_a_broken_permutation_or_parity() {
+    for (m, n, batch) in [(4, 4, 1), (5, 3, 2), (3, 5, 2)] {
+        // Swap two rows of `P` in the last batch item: the residual is O(1) and the parity flips.
+        let mut f = full_fixture(m, n, batch);
+        let po = (batch - 1) * m * m;
+        for col in 0..m {
+            f.p.swap(po + col * m, po + 2 + col * m);
+        }
+        assert!(run_full(&f).is_err(), "P {m}x{n}xb{batch}");
+        // Same for `Q`.
+        let mut f = full_fixture(m, n, batch);
+        let qo = (batch - 1) * n * n;
+        for col in 0..n {
+            f.q.swap(qo + 1 + col * n, qo + 2 + col * n);
+        }
+        assert!(run_full(&f).is_err(), "Q {m}x{n}xb{batch}");
+        // A wrong reported parity alone must also fail.
+        let mut f = full_fixture(m, n, batch);
+        f.parity[batch - 1] = Complex64::new(1., 0.);
+        assert_eq!(
+            run_full(&f).unwrap_err(),
+            "permutation parity mismatch",
+            "parity {m}x{n}xb{batch}"
+        );
+    }
+}
+
+#[test]
+fn check_full_rejects_short_buffers_instead_of_panicking() {
+    let mut f = full_fixture(5, 3, 2);
+    f.l.pop();
+    assert_eq!(run_full(&f).unwrap_err(), "factor buffer too short");
+}

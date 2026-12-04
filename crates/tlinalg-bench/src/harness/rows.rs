@@ -1,6 +1,6 @@
 //! Provider call rows and CSV records.
 
-use crate::harness::cases::{applicable, Case};
+use crate::harness::cases::{applicable, vendor_applicable, Case};
 use crate::harness::timing;
 use crate::RecyclingWorkspace;
 use crate::{Batch, BenchScalar, Env};
@@ -1502,8 +1502,12 @@ pub(crate) fn plan(family: &str, c: Case, env: &Env) -> Vec<(String, bool, Strin
                 false,
                 "a 1-thread run does not measure the pool row".to_owned(),
             )
-        } else if applicable(family, c) {
+        } else if applicable(family, c)
+            && !(row == crate::vendor::LAPACK_ROW && !vendor_applicable(family, c))
+        {
             (true, String::new())
+        } else if applicable(family, c) {
+            (false, "vendor full_piv_lu is square-only".to_owned())
         } else {
             (false, "shape not applicable".to_owned())
         };
@@ -1610,7 +1614,7 @@ pub(crate) fn measure_case<T: BenchScalar + LapackEigh>(
         );
         rows.push(record("faer-pool", result));
     }
-    if crate::vendor::LINKED {
+    if crate::vendor::LINKED && vendor_applicable(family, c) {
         let result = timing::measure(
             prime_ms,
             reps,
