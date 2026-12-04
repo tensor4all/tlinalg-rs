@@ -79,10 +79,12 @@ pub fn parse_usizes(text: &str, what: &str) -> Result<Vec<usize>, String> {
 pub fn applicable(family: &str, c: Case) -> bool {
     match family {
         "cholesky" | "lu_factor" | "lu_solve_prepared" | "lu_factor_solve" | "solve" | "lu"
-        | "triangular_solve" | "eigh" | "eigvalsh" | "eig" | "eigvals" | "full_piv_lu"
-        | "full_piv_lu_solve" => c.m == c.n,
-        "householder_factor" | "householder_apply" | "qr" | "rank_revealing_qr" | "svd_thin"
-        | "svd_full" | "svd_values" => true,
+        | "triangular_solve" | "eigh" | "eigvalsh" | "eig" | "eigvals" | "full_piv_lu_solve" => {
+            c.m == c.n
+        }
+        // `full_piv_lu` takes rectangular `m x n`; `full_piv_lu_solve` rejects it.
+        "full_piv_lu" | "householder_factor" | "householder_apply" | "qr" | "rank_revealing_qr"
+        | "svd_thin" | "svd_full" | "svd_values" => true,
         _ => false,
     }
 }
@@ -90,5 +92,21 @@ pub fn applicable(family: &str, c: Case) -> bool {
 impl fmt::Display for Case {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.label())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_piv_lu_accepts_rectangular_but_solve_does_not() {
+        let case = |m, n| Case { m, n, batch: 1 };
+        for c in [case(48, 32), case(32, 48)] {
+            assert!(applicable("full_piv_lu", c));
+            assert!(!applicable("full_piv_lu_solve", c));
+        }
+        let sq = case(32, 32);
+        assert!(applicable("full_piv_lu", sq) && applicable("full_piv_lu_solve", sq));
     }
 }

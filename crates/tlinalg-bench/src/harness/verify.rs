@@ -326,34 +326,34 @@ fn check_full(
     c: Case,
     bound: f64,
 ) -> Result<f64, String> {
-    let n = c.m;
+    let (m, n) = (c.m, c.n);
+    let k = m.min(n);
     let mut worst: f64 = 0.;
-    let mut pa = vec![ZERO; n * n];
-    let mut left = vec![ZERO; n * n];
-    let mut rec = vec![ZERO; n * n];
+    let mut pa = vec![ZERO; m * n];
+    let mut left = vec![ZERO; m * n];
+    let mut rec = vec![ZERO; m * n];
     for (batch, parity_value) in parity.iter().enumerate().take(c.batch) {
-        let off = batch * n * n;
-        gemm(
-            n,
-            &p[off..off + n * n],
-            &a[off..off + n * n],
-            n,
-            false,
-            &mut pa,
+        let (ao, po, lo, uo, qo) = (
+            batch * m * n,
+            batch * m * m,
+            batch * m * k,
+            batch * k * n,
+            batch * n * n,
         );
+        let (p, q) = (&p[po..po + m * m], &q[qo..qo + n * n]);
+        gemm(m, p, &a[ao..ao + m * n], m, false, &mut pa);
         // `pa · Qᴴ`, with the conjugate folded into the load instead of materialising `Qᴴ`.
-        gemm(n, &pa, &q[off..off + n * n], n, true, &mut left);
+        gemm(n, &pa, q, n, true, &mut left);
         gemm(
-            n,
-            &l[off..off + n * n],
-            &u[off..off + n * n],
-            n,
+            k,
+            &l[lo..lo + m * k],
+            &u[uo..uo + k * n],
+            k,
             false,
             &mut rec,
         );
         worst = worst.max(mat_residual(&left, &rec));
-        let expected =
-            parity_of_perm(&p[off..off + n * n], n) * parity_of_perm(&q[off..off + n * n], n);
+        let expected = parity_of_perm(p, m) * parity_of_perm(q, n);
         if (parity_value.re - expected).abs() > bound {
             return Err("permutation parity mismatch".into());
         }
