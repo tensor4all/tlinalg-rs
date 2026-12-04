@@ -11,7 +11,7 @@
 //! The reference matrix is generated once per case (`rows::reference_a`) and handed to both arms and
 //! to the checks, so a case pays for it once rather than once per call.
 
-use super::cases::{applicable, Case};
+use super::cases::{applicable, vendor_applicable, Case};
 use super::rows::{output_call_with, reference_a, Output};
 use crate::{Batch, BenchScalar, Env};
 use num_complex::Complex64;
@@ -326,34 +326,38 @@ fn check_full(
     c: Case,
     bound: f64,
 ) -> Result<f64, String> {
-    let n = c.m;
+    let (m, n) = (c.m, c.n);
+    let k = m.min(n);
     let mut worst: f64 = 0.;
-    let mut pa = vec![ZERO; n * n];
-    let mut left = vec![ZERO; n * n];
-    let mut rec = vec![ZERO; n * n];
-    for (batch, parity_value) in parity.iter().enumerate().take(c.batch) {
-        let off = batch * n * n;
-        gemm(
-            n,
-            &p[off..off + n * n],
-            &a[off..off + n * n],
-            n,
-            false,
-            &mut pa,
+    let mut pa = vec![ZERO; m * n];
+    let mut left = vec![ZERO; m * n];
+    let mut rec = vec![ZERO; m * n];
+    let batches = c.batch;
+    if p.len() < batches * m * m
+        || l.len() < batches * m * k
+        || u.len() < batches * k * n
+        || q.len() < batches * n * n
+        || a.len() < batches * m * n
+        || parity.len() < batches
+    {
+        return Err("factor buffer too short".into());
+    }
+    for (batch, parity_value) in parity.iter().enumerate().take(batches) {
+        let (ao, po, lo, uo, qo) = (
+            batch * m * n,
+            batch * m * m,
+            batch * m * k,
+            batch * k * n,
+            batch * n * n,
         );
+        let (p, l) = (&p[po..po + m * m], &l[lo..lo + m * k]);
+        let (u, q) = (&u[uo..uo + k * n], &q[qo..qo + n * n]);
+        gemm(m, p, &a[ao..ao + m * n], m, false, &mut pa);
         // `pa · Qᴴ`, with the conjugate folded into the load instead of materialising `Qᴴ`.
-        gemm(n, &pa, &q[off..off + n * n], n, true, &mut left);
-        gemm(
-            n,
-            &l[off..off + n * n],
-            &u[off..off + n * n],
-            n,
-            false,
-            &mut rec,
-        );
+        gemm(n, &pa, q, n, true, &mut left);
+        gemm(k, l, u, k, false, &mut rec);
         worst = worst.max(mat_residual(&left, &rec));
-        let expected =
-            parity_of_perm(&p[off..off + n * n], n) * parity_of_perm(&q[off..off + n * n], n);
+        let expected = parity_of_perm(p, m) * parity_of_perm(q, n);
         if (parity_value.re - expected).abs() > bound {
             return Err("permutation parity mismatch".into());
         }
@@ -791,7 +795,7 @@ pub(crate) fn verify<T: BenchScalar + super::rows::EigBuffers + super::rows::Rea
             let reference = Reference::<T>::new(family, case);
             let f = output_call_with::<T>(family, case, false, &reference.a, &reference.b)
                 .and_then(|o| check_one::<T>(family, case, o, &reference));
-            let l = if crate::vendor::LINKED {
+            let l = if crate::vendor::LINKED && vendor_applicable(family, case) {
                 output_call_with::<T>(family, case, true, &reference.a, &reference.b)
                     .and_then(|o| check_one::<T>(family, case, o, &reference))
             } else {

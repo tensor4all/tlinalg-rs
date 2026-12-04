@@ -79,16 +79,53 @@ pub fn parse_usizes(text: &str, what: &str) -> Result<Vec<usize>, String> {
 pub fn applicable(family: &str, c: Case) -> bool {
     match family {
         "cholesky" | "lu_factor" | "lu_solve_prepared" | "lu_factor_solve" | "solve" | "lu"
-        | "triangular_solve" | "eigh" | "eigvalsh" | "eig" | "eigvals" | "full_piv_lu"
-        | "full_piv_lu_solve" => c.m == c.n,
-        "householder_factor" | "householder_apply" | "qr" | "rank_revealing_qr" | "svd_thin"
-        | "svd_full" | "svd_values" => true,
+        | "triangular_solve" | "eigh" | "eigvalsh" | "eig" | "eigvals" | "full_piv_lu_solve" => {
+            c.m == c.n
+        }
+        // The faer `full_piv_lu` takes rectangular `m x n`; `full_piv_lu_solve` rejects it. The
+        // LAPACK provider's `tlinalg_blas::full_piv_lu` is square-only: see `vendor_applicable`.
+        "full_piv_lu" | "householder_factor" | "householder_apply" | "qr" | "rank_revealing_qr"
+        | "svd_thin" | "svd_full" | "svd_values" => true,
         _ => false,
     }
+}
+
+/// Whether the vendor (LAPACK) row accepts this shape: [`applicable`], except that
+/// `tlinalg_blas::full_piv_lu` is square-only, so a rectangular `full_piv_lu` case is a declared
+/// skip for the vendor row while the faer rows still run it.
+pub fn vendor_applicable(family: &str, c: Case) -> bool {
+    applicable(family, c) && (family != "full_piv_lu" || c.m == c.n)
 }
 
 impl fmt::Display for Case {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.label())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_piv_lu_accepts_rectangular_but_solve_does_not() {
+        let case = |m, n| Case { m, n, batch: 1 };
+        for c in [case(48, 32), case(32, 48)] {
+            assert!(applicable("full_piv_lu", c));
+            assert!(!applicable("full_piv_lu_solve", c));
+        }
+        let sq = case(32, 32);
+        assert!(applicable("full_piv_lu", sq) && applicable("full_piv_lu_solve", sq));
+    }
+
+    #[test]
+    fn vendor_full_piv_lu_is_square_only() {
+        let case = |m, n| Case { m, n, batch: 1 };
+        assert!(!vendor_applicable("full_piv_lu", case(48, 32)));
+        assert!(!vendor_applicable("full_piv_lu", case(32, 48)));
+        assert!(vendor_applicable("full_piv_lu", case(32, 32)));
+        // Other families are unchanged.
+        assert!(vendor_applicable("qr", case(48, 32)));
+        assert!(!vendor_applicable("full_piv_lu_solve", case(48, 32)));
     }
 }

@@ -682,34 +682,43 @@ fn eig<T: BenchScalar>(c: &mut Criterion, env: &Env, cases: &[(String, usize, us
     g.finish();
 }
 
-fn full_piv_lu<T: BenchScalar>(c: &mut Criterion, env: &Env, cases: &[(String, usize, usize)]) {
+fn full_piv_lu<T: BenchScalar>(
+    c: &mut Criterion,
+    env: &Env,
+    cases: &[(String, usize, usize, usize)],
+) {
     let mut g = group(c, "full_piv_lu", T::LABEL);
-    for (case, n, batch) in cases {
-        let (n, batch) = (*n, *batch);
-        let a = Batch::<T>::general(n, n, batch);
+    for (case, m, n, batch) in cases {
+        let (m, n, batch) = (*m, *n, *batch);
+        let a = Batch::<T>::general(m, n, batch);
         let (mut p, mut l, mut u, mut q, mut parity) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let lapack = lapack_row!({
-            let a = &a;
-            let mut ws = RecyclingWorkspace::default();
-            let (mut p, mut l, mut u, mut q, mut parity) =
-                (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-            move || {
-                tlinalg_blas::full_piv_lu::full_piv_lu(
-                    tlinalg_blas::Op::FullPivLu,
-                    a.view(),
-                    tlinalg_blas::full_piv_lu::FullPivLuOutputs {
-                        p: &mut p,
-                        l: &mut l,
-                        u: &mut u,
-                        q: &mut q,
-                        parity: &mut parity,
-                    },
-                    &mut ws,
-                )
-                .unwrap()
-            }
-        });
+        // `tlinalg_blas::full_piv_lu` is square-only, so rectangular cases bench faer alone.
+        let lapack = if m == n {
+            lapack_row!({
+                let a = &a;
+                let mut ws = RecyclingWorkspace::default();
+                let (mut p, mut l, mut u, mut q, mut parity) =
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                move || {
+                    tlinalg_blas::full_piv_lu::full_piv_lu(
+                        tlinalg_blas::Op::FullPivLu,
+                        a.view(),
+                        tlinalg_blas::full_piv_lu::FullPivLuOutputs {
+                            p: &mut p,
+                            l: &mut l,
+                            u: &mut u,
+                            q: &mut q,
+                            parity: &mut parity,
+                        },
+                        &mut ws,
+                    )
+                    .unwrap()
+                }
+            })
+        } else {
+            None
+        };
         rows(
             &mut g,
             env,
@@ -760,7 +769,11 @@ fn real_f64(c: &mut Criterion) {
     eigh::<f64>(c, &env, &all, false);
     eigh::<f64>(c, &env, &all, true);
     eig::<f64>(c, &env, &large);
-    full_piv_lu::<f64>(c, &env, &large);
+    // Square rows plus one tall and one wide shape (`full_piv_lu` takes rectangular `m x n`).
+    let mut full_piv = rect_cases(&large, false);
+    full_piv.push(("t128x32".to_owned(), 128, 32, 1));
+    full_piv.push(("w32x128".to_owned(), 32, 128, 1));
+    full_piv_lu::<f64>(c, &env, &full_piv);
 }
 
 /// A representative complex subset: the small-batch and the mid-size single-matrix regimes.
