@@ -20,6 +20,15 @@ tenferro-linalg, with their own `Error` (`Load`, `RuntimeState`, `ProviderStatus
 tensor error. No tensor types, no vendor selection, no `rocm` yet. The moved call logic is
 unchanged.
 
+## tlinalg 0.14.0
+
+Dependency move only; no source or behaviour change, no tolerance moved. **Breaking** for a caller
+that names `strided_view` or `tcontract_exec` types: `strided-view` 0.17.0 → 0.18.0 (`strided-basic`
+and `strided-perm` follow to 0.18.0) and `tcontract-exec` 0.14.0 → 0.15.0 (`tcontract` 0.19.0,
+`tcontract-kernel` 0.17.0). `tlinalg-blas` moves 0.7.0 → 0.8.0 for the same public
+`RawStridedRef` reason. The workspace's `[patch]` pins follow the published releases, and the
+unpublished `tcontract-capi` git revision is the commit tagged `v0.19.0` (`0f6a63cb`).
+
 ## tlinalg 0.13.0
 
 This release is **breaking** for a caller that names `strided_view` or `tcontract_exec` types. It
