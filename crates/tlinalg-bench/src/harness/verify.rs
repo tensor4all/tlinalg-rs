@@ -11,7 +11,7 @@
 //! The reference matrix is generated once per case (`rows::reference_a`) and handed to both arms and
 //! to the checks, so a case pays for it once rather than once per call.
 
-use super::cases::{applicable, vendor_applicable, Case};
+use super::cases::{applicable, vendor_skip_note, Case};
 use super::rows::{output_call_with, reference_a, Output};
 use crate::{Batch, BenchScalar, Env};
 use num_complex::Complex64;
@@ -315,6 +315,13 @@ fn check_explicit(
     }
     gate(worst, absmax(a), bound)
 }
+/// Check a full-pivot LU `P A Qᴴ = L U` for every batch item of a (possibly rectangular) case.
+///
+/// Buffer layout, all column-major and batch-contiguous, with `k = min(m, n)`:
+/// `a` is `m×n`, `p` is `m×m`, `l` is `m×k`, `u` is `k×n`, `q` is `n×n` (per item), and `parity`
+/// holds one entry per item, equal to `sign(P)·sign(Q)`. Item `b` starts at `b·m·n`, `b·m·m`,
+/// `b·m·k`, `b·k·n`, `b·n·n` respectively. Returns the worst scaled residual, or `Err` on a short
+/// buffer, a parity mismatch or a residual over `bound`.
 #[allow(clippy::too_many_arguments)]
 fn check_full(
     a: &[Complex64],
@@ -795,7 +802,8 @@ pub(crate) fn verify<T: BenchScalar + super::rows::EigBuffers + super::rows::Rea
             let reference = Reference::<T>::new(family, case);
             let f = output_call_with::<T>(family, case, false, &reference.a, &reference.b)
                 .and_then(|o| check_one::<T>(family, case, o, &reference));
-            let l = if crate::vendor::LINKED && vendor_applicable(family, case) {
+            let vendor_skip = vendor_skip_note(family, case);
+            let l = if crate::vendor::LINKED && vendor_skip.is_none() {
                 output_call_with::<T>(family, case, true, &reference.a, &reference.b)
                     .and_then(|o| check_one::<T>(family, case, o, &reference))
             } else {
@@ -805,6 +813,13 @@ pub(crate) fn verify<T: BenchScalar + super::rows::EigBuffers + super::rows::Rea
                 (Err(e), _) | (_, Err(e)) if matches!(family.as_str(), "full_piv_lu" | "full_piv_lu_solve")
                     && e.to_ascii_lowercase().contains("singular") => println!(
                     "OK {family} {} {} residual=0.000e0 provider_residual=0.000e0 note=documented singular failure: {e}", T::LABEL, case),
+                (Ok(x), Ok(_)) if crate::vendor::LINKED && vendor_skip.is_some() => println!(
+                    "OK {family} {} {} residual={x:.3e} provider_residual=SKIPPED row={} note={}",
+                    T::LABEL,
+                    case,
+                    crate::vendor::LAPACK_ROW,
+                    vendor_skip.unwrap_or_default()
+                ),
                 (Ok(x), Ok(y)) => println!(
                     "OK {family} {} {} residual={x:.3e} provider_residual={y:.3e}",
                     T::LABEL,

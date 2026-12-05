@@ -90,11 +90,21 @@ pub fn applicable(family: &str, c: Case) -> bool {
     }
 }
 
+/// The note recorded for a vendor cell skipped by [`vendor_applicable`].
+pub const VENDOR_SQUARE_ONLY_NOTE: &str = "vendor full_piv_lu is square-only";
+
 /// Whether the vendor (LAPACK) row accepts this shape: [`applicable`], except that
 /// `tlinalg_blas::full_piv_lu` is square-only, so a rectangular `full_piv_lu` case is a declared
 /// skip for the vendor row while the faer rows still run it.
 pub fn vendor_applicable(family: &str, c: Case) -> bool {
     applicable(family, c) && (family != "full_piv_lu" || c.m == c.n)
+}
+
+/// The declared-skip note for the vendor row of a case that otherwise applies, or `None` when the
+/// vendor row measures it. Pure (independent of whether a vendor library is linked), so the decision
+/// is testable in every build.
+pub fn vendor_skip_note(family: &str, c: Case) -> Option<&'static str> {
+    (applicable(family, c) && !vendor_applicable(family, c)).then_some(VENDOR_SQUARE_ONLY_NOTE)
 }
 
 impl fmt::Display for Case {
@@ -127,5 +137,13 @@ mod tests {
         // Other families are unchanged.
         assert!(vendor_applicable("qr", case(48, 32)));
         assert!(!vendor_applicable("full_piv_lu_solve", case(48, 32)));
+        assert_eq!(
+            vendor_skip_note("full_piv_lu", case(48, 32)),
+            Some(VENDOR_SQUARE_ONLY_NOTE)
+        );
+        assert_eq!(vendor_skip_note("full_piv_lu", case(32, 32)), None);
+        assert_eq!(vendor_skip_note("qr", case(48, 32)), None);
+        // Not applicable at all is a different skip, not a vendor one.
+        assert_eq!(vendor_skip_note("full_piv_lu_solve", case(48, 32)), None);
     }
 }
