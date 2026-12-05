@@ -1,6 +1,6 @@
 //! Provider call rows and CSV records.
 
-use crate::harness::cases::{applicable, vendor_applicable, Case};
+use crate::harness::cases::{applicable, vendor_applicable, vendor_skip_note, Case};
 use crate::harness::timing;
 use crate::RecyclingWorkspace;
 use crate::{Batch, BenchScalar, Env};
@@ -1494,26 +1494,37 @@ impl<T: BenchScalar + LapackEigh> Prepared<T> {
 pub(crate) fn plan(family: &str, c: Case, env: &Env) -> Vec<(String, bool, String)> {
     let mut rows = Vec::new();
     for row in ["faer-1lane", "faer-pool", crate::vendor::LAPACK_ROW] {
-        if row == crate::vendor::LAPACK_ROW && !crate::vendor::LINKED {
+        let is_vendor = row == crate::vendor::LAPACK_ROW;
+        if is_vendor && !crate::vendor::LINKED {
             continue;
         }
-        let (applies, note) = if row == "faer-pool" && env.threads() == 1 {
-            (
-                false,
-                "a 1-thread run does not measure the pool row".to_owned(),
-            )
-        } else if applicable(family, c)
-            && !(row == crate::vendor::LAPACK_ROW && !vendor_applicable(family, c))
-        {
-            (true, String::new())
-        } else if applicable(family, c) {
-            (false, "vendor full_piv_lu is square-only".to_owned())
-        } else {
-            (false, "shape not applicable".to_owned())
-        };
+        let (applies, note) = plan_row(family, c, is_vendor, row == "faer-pool", env.threads());
         rows.push((row.to_owned(), applies, note));
     }
     rows
+}
+
+/// Whether one declared row applies to a case, and the note when it does not. Pure and independent
+/// of the linked vendor library, so the vendor branch is unit-tested in every build.
+pub(crate) fn plan_row(
+    family: &str,
+    c: Case,
+    is_vendor: bool,
+    is_pool: bool,
+    threads: usize,
+) -> (bool, String) {
+    if is_pool && threads == 1 {
+        (
+            false,
+            "a 1-thread run does not measure the pool row".to_owned(),
+        )
+    } else if !applicable(family, c) {
+        (false, "shape not applicable".to_owned())
+    } else if let Some(note) = vendor_skip_note(family, c).filter(|_| is_vendor) {
+        (false, note.to_owned())
+    } else {
+        (true, String::new())
+    }
 }
 
 /// Measure all requested provider rows for a case.
@@ -1670,4 +1681,45 @@ pub(crate) fn measure_case<T: BenchScalar + LapackEigh>(
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::*;
+
+    fn case(m: usize, n: usize) -> Case {
+        Case { m, n, batch: 1 }
+    }
+
+    #[test]
+    fn vendor_row_of_a_rectangular_full_piv_lu_is_a_declared_skip() {
+        let rect = case(48, 32);
+        assert_eq!(
+            plan_row("full_piv_lu", rect, true, false, 4),
+            (false, "vendor full_piv_lu is square-only".to_owned())
+        );
+        // The faer rows still run it, and the vendor row runs the square case.
+        assert_eq!(
+            plan_row("full_piv_lu", rect, false, false, 4),
+            (true, String::new())
+        );
+        assert_eq!(
+            plan_row("full_piv_lu", rect, false, true, 4),
+            (true, String::new())
+        );
+        assert_eq!(
+            plan_row("full_piv_lu", case(32, 32), true, false, 4),
+            (true, String::new())
+        );
+    }
+
+    #[test]
+    fn plan_row_keeps_the_other_declared_skips() {
+        assert_eq!(
+            plan_row("full_piv_lu_solve", case(48, 32), true, false, 4),
+            (false, "shape not applicable".to_owned())
+        );
+        assert!(!plan_row("qr", case(8, 8), false, true, 1).0);
+        assert!(plan_row("qr", case(48, 32), true, false, 1).0);
+    }
 }

@@ -240,45 +240,56 @@ fn check_full_accepts_square_tall_wide_and_batched() {
     }
 }
 
+/// Batch items to perturb: the first and the last (equal when `batch == 1`), so a check that scans
+/// only one item, or reads item 0 for every item, cannot pass.
+fn probe_items(batch: usize) -> Vec<usize> {
+    let mut v = vec![0, batch - 1];
+    v.dedup();
+    v
+}
+
 #[test]
 fn check_full_rejects_a_perturbed_factor_in_any_batch_item() {
-    for (m, n, batch) in [(4, 4, 1), (5, 3, 2), (3, 5, 2)] {
+    for (m, n, batch) in [(4, 4, 1), (5, 3, 2), (3, 5, 2), (5, 3, 3)] {
         let k = m.min(n);
-        let last = batch - 1;
-        let mut f = full_fixture(m, n, batch);
-        f.l[last * m * k + 1] += Complex64::new(0.5, 0.);
-        assert!(run_full(&f).is_err(), "L {m}x{n}xb{batch}");
-        let mut f = full_fixture(m, n, batch);
-        f.u[last * k * n + k * n - 1] += Complex64::new(0., 0.5);
-        assert!(run_full(&f).is_err(), "U {m}x{n}xb{batch}");
+        for item in probe_items(batch) {
+            let mut f = full_fixture(m, n, batch);
+            f.l[item * m * k + 1] += Complex64::new(0.5, 0.);
+            assert!(run_full(&f).is_err(), "L {m}x{n}xb{batch} item {item}");
+            let mut f = full_fixture(m, n, batch);
+            f.u[item * k * n + k * n - 1] += Complex64::new(0., 0.5);
+            assert!(run_full(&f).is_err(), "U {m}x{n}xb{batch} item {item}");
+        }
     }
 }
 
 #[test]
 fn check_full_rejects_a_broken_permutation_or_parity() {
-    for (m, n, batch) in [(4, 4, 1), (5, 3, 2), (3, 5, 2)] {
-        // Swap two rows of `P` in the last batch item: the residual is O(1) and the parity flips.
-        let mut f = full_fixture(m, n, batch);
-        let po = (batch - 1) * m * m;
-        for col in 0..m {
-            f.p.swap(po + col * m, po + 2 + col * m);
+    for (m, n, batch) in [(4, 4, 1), (5, 3, 2), (3, 5, 2), (5, 3, 3)] {
+        for item in probe_items(batch) {
+            // Swap two rows of `P` in this item: the residual is O(1) and the parity flips.
+            let mut f = full_fixture(m, n, batch);
+            let po = item * m * m;
+            for col in 0..m {
+                f.p.swap(po + col * m, po + 2 + col * m);
+            }
+            assert!(run_full(&f).is_err(), "P {m}x{n}xb{batch} item {item}");
+            // Same for `Q`.
+            let mut f = full_fixture(m, n, batch);
+            let qo = item * n * n;
+            for col in 0..n {
+                f.q.swap(qo + 1 + col * n, qo + 2 + col * n);
+            }
+            assert!(run_full(&f).is_err(), "Q {m}x{n}xb{batch} item {item}");
+            // A wrong reported parity alone must also fail.
+            let mut f = full_fixture(m, n, batch);
+            f.parity[item] = Complex64::new(1., 0.);
+            assert_eq!(
+                run_full(&f).unwrap_err(),
+                "permutation parity mismatch",
+                "parity {m}x{n}xb{batch} item {item}"
+            );
         }
-        assert!(run_full(&f).is_err(), "P {m}x{n}xb{batch}");
-        // Same for `Q`.
-        let mut f = full_fixture(m, n, batch);
-        let qo = (batch - 1) * n * n;
-        for col in 0..n {
-            f.q.swap(qo + 1 + col * n, qo + 2 + col * n);
-        }
-        assert!(run_full(&f).is_err(), "Q {m}x{n}xb{batch}");
-        // A wrong reported parity alone must also fail.
-        let mut f = full_fixture(m, n, batch);
-        f.parity[batch - 1] = Complex64::new(1., 0.);
-        assert_eq!(
-            run_full(&f).unwrap_err(),
-            "permutation parity mismatch",
-            "parity {m}x{n}xb{batch}"
-        );
     }
 }
 
