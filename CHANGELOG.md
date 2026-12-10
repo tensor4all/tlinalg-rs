@@ -30,7 +30,8 @@ that names `colmat` (the `faer` dependency key) or `tcontract_exec` types: `colm
 releases, and the unpublished `tcontract-capi` git revision is the commit tagged `v0.21.0`
 (`d756a213`). `tlinalg-blas` stays 0.8.0: its own dependencies (`strided-view`, `lapack`,
 `cblas-sys`, `thiserror`, `num-complex`) and its public signatures do not move, and it never
-depends on `tlinalg` or `colmat`.
+depends on `tlinalg` or `colmat`. `tlinalg-gpu` stays 0.1.1: it links no Rust dependency of
+this move.
 
 ## tlinalg 0.14.0
 
