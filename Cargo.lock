@@ -189,9 +189,9 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "colmat"
-version = "0.35.0"
+version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b84b3b371f003d4211a65ae1d092f9c6db09ca810bd7ff78e4933fb368d4f910"
+checksum = "8ac219f3025e58c5242235905a33584b763120a2f32d2f179b0977b2a90fc15c"
 dependencies = [
  "bytemuck",
  "colmat-traits",
@@ -1449,9 +1449,9 @@ dependencies = [
 
 [[package]]
 name = "tcontract"
-version = "0.21.0"
+version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "edf31c87032af13f144219552fc7951443c51f909d86e586ea3754f7f4e8900c"
+checksum = "7accab81acc273f8853d0f0bb1d2ba3063d52315b4098a1472b1967f6340e9a2"
 dependencies = [
  "colmat",
  "num-complex",
@@ -1471,7 +1471,7 @@ dependencies = [
 [[package]]
 name = "tcontract-capi"
 version = "0.1.1"
-source = "git+https://github.com/tensor4all/tcontract-rs.git?rev=d756a213d475cad0326440b4424d4c98ed327510#d756a213d475cad0326440b4424d4c98ed327510"
+source = "git+https://github.com/tensor4all/tcontract-rs.git?rev=22d802d3f6ebc779b0a158e6fde965efa866ba49#22d802d3f6ebc779b0a158e6fde965efa866ba49"
 dependencies = [
  "num-complex",
  "strided-view",
@@ -1483,9 +1483,9 @@ dependencies = [
 
 [[package]]
 name = "tcontract-exec"
-version = "0.16.0"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2249cc6ea25a8c72edcb8e613d99abdf0dd1cbd2a227f24558354b45949bca72"
+checksum = "8d32ff75c182ffe17049946331efa33e358c25b4846dc6e55d3114d6b4203f8d"
 dependencies = [
  "colmat",
  "t4a-cost",
@@ -1581,7 +1581,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tlinalg"
-version = "0.15.0"
+version = "0.16.0"
 dependencies = [
  "colmat",
  "num-complex",

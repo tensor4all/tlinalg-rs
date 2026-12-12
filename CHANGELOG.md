@@ -20,6 +20,18 @@ tenferro-linalg, with their own `Error` (`Load`, `RuntimeState`, `ProviderStatus
 tensor error. No tensor types, no vendor selection, no `rocm` yet. The moved call logic is
 unchanged.
 
+## tlinalg 0.16.0
+
+Dependency move only; no source or behaviour change, no tolerance moved. **Breaking** for a caller
+that names `colmat` (the `faer` dependency key) or `tcontract_exec` types: `colmat` 0.35.0 → 0.36.0
+(`colmat-traits` stays 0.26.0), reached through `tcontract-exec` 0.16.0 → 0.17.0 (`tcontract`
+0.21.0 → 0.22.0; `tcontract-kernel` stays 0.18.0, `threadteam` stays 0.6.1). The workspace's
+`[patch]` pins follow the published releases, and the unpublished `tcontract-capi` git revision is
+the commit tagged `v0.22.0` (`22d802d3`). `tlinalg-blas` stays 0.8.0: its own dependencies
+(`strided-view`, `lapack`, `cblas-sys`, `thiserror`, `num-complex`) and its public signatures do
+not move, and it never depends on `tlinalg` or `colmat`. `tlinalg-gpu` stays 0.1.1: it links no
+Rust dependency of this move.
+
 ## tlinalg 0.15.0
 
 Dependency move only; no source or behaviour change, no tolerance moved. **Breaking** for a caller
