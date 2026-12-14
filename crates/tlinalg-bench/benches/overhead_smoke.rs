@@ -260,11 +260,57 @@ fn l4() {
     black_box((serial_ns, pool_ns));
 }
 
+/// L5, report only: the `Auto` width decision cost via `lu_workspace` on a tiny `9 x 15` item at
+/// budget 1 vs budget 96 (`tlinalg-rs#140`). Both budgets should cost about the same (O(1) in the
+/// budget).
+fn l5() {
+    let max_budget = 96usize;
+    let Ok(team) = threadteam::Pool::builder()
+        .threads(max_budget)
+        .spin_polls(0)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap()
+        .into_team(max_budget)
+    else {
+        println!("L5 skipped: could not reserve a {max_budget}T team");
+        return;
+    };
+    let b1_ns = {
+        let exec = Exec::from_token(team.exec(1), None, tcontract_exec::BatchPolicy::default());
+        per_matrix(1, 20_000, || {
+            black_box(tlinalg::lu::lu_workspace::<f64>(9, 15, 1, black_box(&exec)).unwrap());
+        })
+    };
+    let b16_ns = {
+        let exec = Exec::from_token(team.exec(16), None, tcontract_exec::BatchPolicy::default());
+        per_matrix(1, 20_000, || {
+            black_box(tlinalg::lu::lu_workspace::<f64>(9, 15, 1, black_box(&exec)).unwrap());
+        })
+    };
+    let b96_ns = {
+        let exec = Exec::from_token(
+            team.exec(max_budget),
+            None,
+            tcontract_exec::BatchPolicy::default(),
+        );
+        per_matrix(1, 20_000, || {
+            black_box(tlinalg::lu::lu_workspace::<f64>(9, 15, 1, black_box(&exec)).unwrap());
+        })
+    };
+    let ratio = b96_ns / b16_ns;
+    println!(
+        "L5 auto decision lu_workspace 9x15: b1 {b1_ns:.1} / b16 {b16_ns:.1} / b{max_budget} {b96_ns:.1} ns (b{max_budget}/b16 = {ratio:.3})"
+    );
+    black_box((b1_ns, b16_ns, b96_ns));
+}
+
 fn main() {
     let gate = std::env::var("OVERHEAD_GATE").as_deref() == Ok("1");
     l1(gate);
     l2(gate);
     l3();
     l4();
+    l5();
     println!("overhead smoke done (gate={gate})");
 }

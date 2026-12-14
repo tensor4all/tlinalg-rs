@@ -30,6 +30,8 @@ use strided_view::{RawStridedMut, RawStridedRef};
 use tcontract_exec::batch::{BatchQuery, BatchStrategy};
 use tcontract_exec::Exec;
 
+mod width;
+
 use crate::scalar::ScalarEntity;
 use crate::util::{checked_product, invalid};
 use crate::{Error, Op, Result};
@@ -966,6 +968,10 @@ fn item_ns(exec: &Exec<'_>, muladds: f64) -> f64 {
 /// is asked what a team can pay back out of the convertible part of the estimate, and no route
 /// hands an item more slots than that. The cap never widens a route, and at a share of one it is
 /// inert, so a GEMM-shaped family keeps the decision's width exactly.
+///
+/// On `Auto`, the width rule is evaluated in O(1) in the token's budget via [`width`] rather than
+/// scanning `2..=budget` (`tlinalg-rs#140`), while returning the exact same route as
+/// `Exec::batch_decision` + `Exec::width_for`.
 pub(crate) fn decide(exec: &Exec<'_>, batch: usize, work: impl Into<Work>) -> Route {
     let work = work.into();
     #[cfg(test)]
@@ -973,55 +979,110 @@ pub(crate) fn decide(exec: &Exec<'_>, batch: usize, work: impl Into<Work>) -> Ro
     // Only a team gives faer internal parallelism; without one every item runs `Par::Seq`, so the
     // lanes are the only parallel axis and no item width is granted.
     let team = exec.token_ref().carries_team();
-    // `generic_auto` has no work gate in the default model (`min_work_per_lane_ns == 0`), so it
-    // would fan a batch of tiny items out over every slot and pay the pool entry for nothing.
-    // The token's width rule (`Exec::width_for`: serial time against `PAYS` times the dispatch
-    // cost of the token's kind) is the gate: when the whole batch does not repay one fork over
-    // the lanes it stays on the caller at width one.
-    let auto = matches!(exec.batch_policy().strategy, BatchStrategy::Auto);
-    if batch > 1
-        && auto
-        && exec.width_for(item_ns(exec, work.total) * batch as f64, LANE_SECTIONS) <= 1
-    {
+    let policy = exec.batch_policy();
+    if !matches!(policy.strategy, BatchStrategy::Auto) {
+        let decision =
+            exec.batch_decision(&BatchQuery::new(batch, work.total).with_item_parallel(team));
+        let lanes = decision.lanes.clamp(1, batch.max(1));
+        let slots = lanes
+            * if team {
+                decision.item_threads.max(1)
+            } else {
+                1
+            };
+        return Route { lanes, slots, team };
+    }
+
+    let budget = exec.budget();
+    if batch == 0 || budget < 2 || (batch == 1 && !team) {
         return Route {
             lanes: 1,
             slots: 1,
             team,
         };
     }
-    let decision =
-        exec.batch_decision(&BatchQuery::new(batch, work.total).with_item_parallel(team));
-    let lanes = decision.lanes.clamp(1, batch.max(1));
-    // The widest item a team inside one item can pay for, from the convertible part of the
-    // estimate. `usize::MAX` when the whole estimate is convertible: the decision's own width then
-    // stands, exactly as before the cap existed. A forced strategy is the caller's own instruction
-    // and is honoured (clamped to the items and the budget, never narrowed here), so the cap is a
-    // property of `Auto` alone.
-    let payback_width = if auto && team && work.payback_share < 1.0 {
-        exec.width_for(
-            item_ns(exec, work.total * work.payback_share),
-            LANE_SECTIONS,
-        )
-        .max(1)
-    } else {
-        usize::MAX
-    };
-    let slots = if lanes > 1 && auto {
-        // The lanes share the budget, so the widest item of the route is the budget divided
-        // among them; a team inside one item never exceeds what it can pay back.
-        exec.budget()
-            .div_ceil(lanes)
-            .min(payback_width)
-            .saturating_mul(lanes)
-    } else {
-        lanes
-            * if team {
-                decision.item_threads.max(1).min(payback_width)
+
+    let token = exec.token_ref();
+    let row = width::resolve_host_row(token);
+    let item_ns_total = item_ns(exec, work.total);
+
+    if batch > 1 {
+        let total_ns = item_ns_total * batch as f64;
+        // `generic_auto` has no work gate in the default model (`min_work_per_lane_ns == 0`), so it
+        // would fan a batch of tiny items out over every slot and pay the pool entry for nothing.
+        // The token's width rule (`Exec::width_for`: serial time against `PAYS` times the dispatch
+        // cost of the token's kind) is the gate: when the whole batch does not repay one fork over
+        // the lanes it stays on the caller at width one.
+        if !width::width_exceeds_one(row, token, budget, total_ns) {
+            return Route {
+                lanes: 1,
+                slots: 1,
+                team,
+            };
+        }
+
+        // Delegate lane selection (`work_lane_cap`, `min_items`, `min_items_per_lane`) directly to
+        // `tcontract_exec::Exec::batch_decision` with `item_parallel = false`: in `generic_auto`
+        // (`tcontract-exec 0.17.x`) `item_parallel` is only consulted after `lanes == 1` to run the
+        // O(budget) `item_width` scan, so passing `false` keeps `batch_decision` O(1) without
+        // duplicating upstream lane logic. `o1_decision::decide_matches_reference_on_grid_of_budgets`
+        // pins equivalence against `with_item_parallel(team)`.
+        let decision =
+            exec.batch_decision(&BatchQuery::new(batch, work.total).with_item_parallel(false));
+        let lanes = decision.lanes.clamp(1, batch);
+        if lanes > 1 {
+            let share = budget.div_ceil(lanes);
+            // The lanes share the budget, so the widest item of the route is the budget divided
+            // among them; a team inside one item never exceeds what it can pay back. When
+            // `share == 1` the payback cap (>= 1) is inert.
+            let capped_share = if team && share > 1 && work.payback_share < 1.0 {
+                let payback_width = width::width_for(
+                    row,
+                    token,
+                    budget,
+                    item_ns(exec, work.total * work.payback_share),
+                )
+                .max(1);
+                share.min(payback_width)
             } else {
+                share
+            };
+            return Route {
+                lanes,
+                slots: capped_share.saturating_mul(lanes),
+                team,
+            };
+        }
+    }
+
+    // One lane: the item receives the width its convertible work pays for, capped by the whole
+    // estimate's own width (and `1` when the token carries no team).
+    let slots = if team {
+        if work.payback_share < 1.0 {
+            let payback_ns = item_ns(exec, work.total * work.payback_share);
+            let payback_width = width::width_for(row, token, budget, payback_ns).max(1);
+            if payback_width == 1 {
                 1
+            } else if item_ns_total > 0.0 && payback_ns <= item_ns_total * (1.0 - 1e-9) {
+                // `width_for` is monotone non-decreasing in the serial estimate (well away from
+                // sub-ULP ties), so `width_for(item_ns_total) >= payback_width`.
+                payback_width
+            } else {
+                width::width_for(row, token, budget, item_ns_total)
+                    .max(1)
+                    .min(payback_width)
             }
+        } else {
+            width::width_for(row, token, budget, item_ns_total).max(1)
+        }
+    } else {
+        1
     };
-    Route { lanes, slots, team }
+    Route {
+        lanes: 1,
+        slots,
+        team,
+    }
 }
 
 /// Run the batch on one caller-owned resource.
