@@ -1,4 +1,4 @@
-//! O(1)-in-budget evaluation of `threadteam`'s single-section width rule (`sections = 1`).
+//! Fast evaluation of `threadteam`'s single-section width rule (`sections = 1`).
 //!
 //! `threadteam::Exec::width_for` scans `k = 2..=budget`, which makes every `Auto` batch decision
 //! linear in the token's budget (`tlinalg-rs#140`). Every built-in `DispatchCosts` row in
@@ -6,12 +6,24 @@
 //! linearly (`floor(ns_last * k / w_last)`) above its largest anchor `w_last`.
 //!
 //! This module discovers the host-default rows once from `DispatchCosts::host_default()` (so it
-//! never duplicates `threadteam`'s cost tables), verifies in O(1) probes that the caller's token
-//! matches one of them, and evaluates the exact same objective
-//! `D(k) + est_ns / k` (with `est_ns >= 3 * D(k)`, ties to the smaller width) in O(1) time by
-//! closed-form convex minimisation on each linear piece. Any token with custom `DispatchCosts` or
-//! a multi-node term that does not match the host-default row falls back to `token.width_for`, so
-//! the chosen width is always identical to `threadteam`'s scan.
+//! never duplicates `threadteam`'s cost tables), verifies in O(1) `dispatch_cost` probes that the
+//! caller's token matches one of them, and evaluates the exact same objective
+//! `D(k) + est_ns / k` (with `est_ns >= 3 * D(k)`, ties to the smaller width) via closed-form
+//! convex minimisation around `sqrt(est_ns / slope)` on each linear piece (with an outward
+//! truncation-slack walk bounded by `O(sqrt(budget / slope))`, a handful of steps at realistic
+//! budgets).
+//!
+//! `threadteam::Exec` exposes `dispatch_cost(width)` but not its underlying `DispatchCosts` or
+//! `min_cost(kind)`. To reject custom `DispatchCosts` (including curves that match at host anchor
+//! endpoints while dipping or bending at interior widths) without scanning `2..=budget`,
+//! [`HostRow::matches_with`] probes every prefix width `2..=w_last` when `w_last <= 8` (17 of the
+//! 18 built-in `(HostClass, DispatchKind)` rows, proving `min_{2 <= k <= w_last} D(k) == min_ns`),
+//! probes `2..=8` plus every segment midpoint and endpoint when `w_last > 8` (`x86_64-avx2` team),
+//! and probes `w_last + 1`, the tail midpoint, and `budget` when `budget > w_last`. Any mismatch
+//! falls back to `token.width_for`. Because `Exec` does not expose `DispatchCosts` directly, an
+//! adversarial custom table engineered to agree at every probed width and differ solely at an
+//! unprobed width in `(w_last, budget)` (or an unprobed non-midpoint width inside a `>2`-wide
+//! segment on `w_last > 8` rows) would still match the probe set.
 
 use core::num::NonZeroUsize;
 use core::time::Duration;
@@ -109,7 +121,6 @@ const TAIL_VERIFY_WIDTHS: &[usize] = &[192, 256, 512, 1024, 4096];
 struct Segment {
     a: usize,
     b: usize,
-    b_nz: NonZeroUsize,
     da: u64,
     db: u64,
 }
@@ -124,6 +135,10 @@ pub(super) struct HostRow {
     /// `prefix_min[k]` is `min_{2 <= j <= k} D(j)` for `2 <= k <= w_last`.
     prefix_min: Vec<u64>,
     segments: Vec<Segment>,
+    /// Strictly increasing `(width, expected_ns)` probe points in `3..=w_last` checked by
+    /// [`Self::matches_with`]. Covers every width in `3..=w_last` when `w_last <= 8`, and every
+    /// segment endpoint plus interior midpoint (and every width in `3..=8`) when `w_last > 8`.
+    probe_widths: Vec<(NonZeroUsize, u64)>,
     min_ns: u64,
     linear_tail: bool,
 }
@@ -258,20 +273,50 @@ impl HostRow {
             segments.push(Segment {
                 a,
                 b,
-                b_nz: NonZeroUsize::new(b).expect("segment endpoint > 2"),
                 da: prefix_ns[a],
                 db: prefix_ns[b],
             });
             a = b;
         }
 
-        let min_ns = duration_to_ns(costs.min_cost(kind)).min(running);
+        let mut probe_widths = Vec::new();
+        if w_last <= 8 {
+            for (w, &ns) in prefix_ns.iter().enumerate().skip(3) {
+                probe_widths.push((NonZeroUsize::new(w).expect("probe width >= 3"), ns));
+            }
+        } else {
+            for seg in &segments {
+                if seg.b - seg.a <= 2 {
+                    for (w, &ns) in prefix_ns.iter().enumerate().take(seg.b + 1).skip(seg.a + 1) {
+                        probe_widths.push((NonZeroUsize::new(w).expect("probe width >= 3"), ns));
+                    }
+                } else {
+                    let mid = seg.a + (seg.b - seg.a) / 2;
+                    probe_widths.push((
+                        NonZeroUsize::new(mid).expect("segment midpoint >= 3"),
+                        prefix_ns[mid],
+                    ));
+                    probe_widths.push((
+                        NonZeroUsize::new(seg.b).expect("segment endpoint > 2"),
+                        seg.db,
+                    ));
+                }
+            }
+        }
+
+        let min_ns = if linear_tail {
+            debug_assert_eq!(duration_to_ns(costs.min_cost(kind)), running);
+            running
+        } else {
+            duration_to_ns(costs.min_cost(kind)).min(running)
+        };
         Self {
             w_last,
             ns_last,
             prefix_ns,
             prefix_min,
             segments,
+            probe_widths,
             min_ns,
             linear_tail,
         }
@@ -301,13 +346,65 @@ impl HostRow {
     }
 
     #[cfg(test)]
-    pub(super) fn segment_count(&self) -> usize {
-        self.segments.len()
+    pub(super) fn max_probes(&self) -> usize {
+        // Width 2 (probed by caller) + precomputed prefix probes + at most 3 tail probes
+        // (`w_last + 1`, tail midpoint, `budget`).
+        1 + self.probe_widths.len() + 3
     }
 
-    /// Verifies that a cost oracle matches this cached row on `2..=budget` using only the row's
-    /// segment endpoints and `budget` (at most `segments.len() + 1` calls to `cost`, plus the
-    /// caller's initial probe at width 2).
+    #[cfg(test)]
+    pub(super) fn segment_endpoints(&self) -> Vec<usize> {
+        self.segments.iter().map(|s| s.b).collect()
+    }
+
+    /// Analytic upper bound on the number of candidate width evaluations (`width_evals`) inside
+    /// [`Self::width_for`] for a given `budget`.
+    ///
+    /// On a linear piece of slope `s` with truncation slack `< 1 ns`, `g(k) - g(k*) = s*(k - k*)^2 / k`
+    /// exceeds `1` once `|k - k*| > sqrt(hi / s)`, so each outward walk takes at most
+    /// `ceil(sqrt(hi / s)) + 1` steps plus one stopping check.
+    #[cfg(test)]
+    pub(super) fn analytic_max_width_evals(&self, budget: usize) -> usize {
+        if budget < 2 {
+            return 0;
+        }
+        let prefix_hi = budget.min(self.w_last);
+        // Width 2 is always evaluated once inside `search_prefix`.
+        let mut total = 1usize;
+        for seg in &self.segments {
+            if seg.a >= prefix_hi {
+                break;
+            }
+            let b = seg.b.min(prefix_hi);
+            let db = self.prefix_ns[b];
+            if db <= seg.da {
+                total += 1;
+            } else if b - seg.a <= 4 {
+                total += b - seg.a;
+            } else {
+                let slope = (seg.db - seg.da) as f64 / (seg.b - seg.a) as f64;
+                let half_walk = (b as f64 / slope).sqrt().ceil() as usize + 1;
+                // `k_lo`, `k_hi`, up to `half_walk` steps + 1 stopping check on each side.
+                total += (4 + 2 * half_walk).min(b - seg.a + 2);
+            }
+        }
+        if budget > self.w_last {
+            if self.ns_last == 0 {
+                total += 1;
+            } else {
+                let slope = self.ns_last as f64 / self.w_last as f64;
+                let half_walk = (budget as f64 / slope).sqrt().ceil() as usize + 1;
+                total += (4 + 2 * half_walk).min(budget - self.w_last + 2);
+            }
+        }
+        total
+    }
+
+    /// Verifies that a cost oracle matches this cached row on `2..=budget` using an O(1)-in-budget
+    /// probe set: width 2 (passed as `d2_ns`), every precomputed prefix probe `<= budget` (all
+    /// widths `3..=w_last` when `w_last <= 8`, or segment endpoints and interior midpoints when
+    /// `w_last > 8`), and — when `budget > w_last` — up to three tail widths (`w_last + 1`, tail
+    /// midpoint, and `budget`).
     #[inline]
     pub(super) fn matches_with(
         &self,
@@ -318,28 +415,50 @@ impl HostRow {
         if !self.linear_tail || d2_ns != self.prefix_ns[2] {
             return false;
         }
-        if budget > 2 {
-            let mut checked_budget = false;
-            for seg in &self.segments {
-                if seg.b > budget {
-                    break;
-                }
-                #[cfg(test)]
-                record_dispatch_probe();
-                if duration_to_ns(cost(seg.b_nz)) != seg.db {
-                    return false;
-                }
-                if seg.b == budget {
-                    checked_budget = true;
-                }
+        if budget <= 2 {
+            return true;
+        }
+        let mut last_probed = 2usize;
+        for &(w_nz, expected_ns) in &self.probe_widths {
+            let w = w_nz.get();
+            if w > budget {
+                break;
             }
-            if !checked_budget {
-                let b_nz = NonZeroUsize::new(budget).expect("budget > 2");
+            #[cfg(test)]
+            record_dispatch_probe();
+            if duration_to_ns(cost(w_nz)) != expected_ns {
+                return false;
+            }
+            last_probed = w;
+        }
+        if budget > self.w_last {
+            let tail_start = self.w_last + 1;
+            let tail_mid = self.w_last + (budget - self.w_last).div_ceil(2);
+            for w in [tail_start, tail_mid, budget] {
+                if w <= last_probed || w > budget {
+                    continue;
+                }
+                let w_nz = NonZeroUsize::new(w).expect("tail probe width > 2");
                 #[cfg(test)]
                 record_dispatch_probe();
-                if duration_to_ns(cost(b_nz)) != self.ns_at(budget) {
+                if duration_to_ns(cost(w_nz)) != self.ns_at(w) {
                     return false;
                 }
+                last_probed = w;
+            }
+        } else if budget > last_probed {
+            let mid = last_probed + (budget - last_probed).div_ceil(2);
+            for w in [mid, budget] {
+                if w <= last_probed || w > budget {
+                    continue;
+                }
+                let w_nz = NonZeroUsize::new(w).expect("prefix probe width > 2");
+                #[cfg(test)]
+                record_dispatch_probe();
+                if duration_to_ns(cost(w_nz)) != self.prefix_ns[w] {
+                    return false;
+                }
+                last_probed = w;
             }
         }
         true
@@ -362,7 +481,7 @@ impl HostRow {
             && u128::from(est_ns) >= 3 * u128::from(self.min_ns_within(budget))
     }
 
-    /// Exact single-section `width_for` on `1..=budget` in O(1) time.
+    /// Exact single-section `width_for` on `1..=budget`, matching `threadteam::width_for_by`.
     pub(super) fn width_for(&self, budget: usize, est_ns: u64) -> usize {
         if !self.width_exceeds_one(budget, est_ns) {
             return 1;
@@ -384,6 +503,9 @@ impl HostRow {
         best
     }
 
+    /// Evaluates one candidate width `k`. Deliberately compares the `f64` objective
+    /// `d_ns as f64 + est / k as f64` (ties to smaller `k`), matching `threadteam::WidthScan::step`
+    /// so results stay bit-for-bit identical to `threadteam::width_for_by` even above `2^53` ns.
     #[inline]
     fn consider(k: usize, d_ns: u64, est_ns: u64, est: f64, best: &mut usize, best_obj: &mut f64) {
         #[cfg(test)]
@@ -456,7 +578,8 @@ impl HostRow {
         // `D(k) = floor(slope * k)` lies in `(slope * k - 1, slope * k]`, so
         // `f(k) > g(k) - 1` where `g(k) = slope * k + est / k` is strictly convex with minimum
         // at `k_star`. Once `g(k) > best_obj + 1 + eps` while walking outward, no further `k`
-        // in that direction can beat or tie `best`.
+        // in that direction can beat or tie `best`. Because `g(k) - g(k_star) = slope * (k - k_star)^2 / k`,
+        // each walk takes `O(sqrt(hi / slope))` steps (<= 6 per side on built-in rows even at `budget = 4096`).
         let mut k = k_lo;
         while k > lo {
             k -= 1;
@@ -598,8 +721,9 @@ impl HostRow {
     }
 }
 
-/// Identifies the cached host-default row matching `token`, or `None` when `token` carries custom
-/// `DispatchCosts`, a multi-node term, or a budget below two.
+/// Identifies the cached host-default row matching `token` on [`HostRow::matches_with`]'s O(1)
+/// probe set, or `None` when the token's budget is below two or any probed width differs (e.g.,
+/// custom `DispatchCosts` or an active multi-node term).
 pub(super) fn resolve_host_row(token: &threadteam::Exec<'_>) -> Option<&'static HostRow> {
     let budget = token.budget().get();
     if budget < 2 {

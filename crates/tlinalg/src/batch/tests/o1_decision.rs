@@ -10,7 +10,7 @@ use tcontract_exec::batch::{BatchPolicy, BatchQuery, BatchStrategy, WorkModel};
 use tcontract_exec::{Exec, Pool};
 use threadteam::{width_for_by, DispatchCosts, DispatchKind, HostClass, WidthCosts};
 
-use crate::batch::width::{measure_probes, HostRow};
+use crate::batch::width::{measure_probes, resolve_host_row, HostRow};
 use crate::batch::{decide, item_ns, Route, Work, LANE_SECTIONS};
 
 /// Exact pre-#140 `batch::decide` implementation (calling `Exec::width_for` and
@@ -277,19 +277,18 @@ fn decide_matches_reference_on_grid_of_budgets() {
     });
 
     // 3. Team token (default host costs).
-    if let Ok(team) = threadteam::Pool::builder()
+    let team = threadteam::Pool::builder()
         .threads(max_budget)
         .spin_polls(0)
         .acquire_timeout(Duration::from_secs(10))
         .build()
         .unwrap()
         .into_team(max_budget)
-    {
-        for &budget in budgets {
-            for &policy in policies {
-                let exec = Exec::from_token(team.exec(budget), None, policy);
-                check_exec("team-default", &exec, budget);
-            }
+        .expect("96-thread default team");
+    for &budget in budgets {
+        for &policy in policies {
+            let exec = Exec::from_token(team.exec(budget), None, policy);
+            check_exec("team-default", &exec, budget);
         }
     }
 
@@ -316,7 +315,7 @@ fn decide_matches_reference_on_grid_of_budgets() {
         ("team-custom", custom_costs),
         ("team-custom-interior", interior_diff_costs),
     ] {
-        if let Ok(team) = threadteam::Pool::builder()
+        let team = threadteam::Pool::builder()
             .threads(32)
             .spin_polls(0)
             .dispatch_costs(costs)
@@ -324,11 +323,10 @@ fn decide_matches_reference_on_grid_of_budgets() {
             .build()
             .unwrap()
             .into_team(32)
-        {
-            for &budget in &[1usize, 2, 6, 8, 16, 32] {
-                let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
-                check_exec(tag, &exec, budget);
-            }
+            .expect("32-thread custom-cost team");
+        for &budget in &[1usize, 2, 6, 8, 16, 32] {
+            let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
+            check_exec(tag, &exec, budget);
         }
     }
 }
@@ -355,16 +353,14 @@ fn median_ns(rounds: usize, iters: usize, mut f: impl FnMut()) -> f64 {
 #[test]
 fn chosen_width_table_matches_reference_across_shapes_dtypes_and_budgets() {
     let max_budget = 96usize;
-    let Ok(team) = threadteam::Pool::builder()
+    let team = threadteam::Pool::builder()
         .threads(max_budget)
         .spin_polls(0)
         .acquire_timeout(Duration::from_secs(10))
         .build()
         .unwrap()
         .into_team(max_budget)
-    else {
-        return;
-    };
+        .expect("96-thread team");
 
     let cases: Vec<(&str, Work)> = vec![
         (
@@ -498,11 +494,11 @@ fn host_row_probes_and_width_evals_stay_constant_up_to_budget_4096() {
         let costs = DispatchCosts::for_class(class);
         for kind in kinds {
             let row = HostRow::from_costs(&costs, kind);
-            let max_probes = 1 + row.segment_count() + 1;
+            let max_probes = row.max_probes();
             let d2_ns = costs.cost(kind, NonZeroUsize::new(2).unwrap()).as_nanos() as u64;
 
-            // 1. Dispatch-cost probe count in `matches_with` is bounded by `segments + 2` and is
-            //    identically constant for every `budget > w_last` up to 4096.
+            // 1. Dispatch-cost probe count in `matches_with` is bounded by `row.max_probes()` and
+            //    is identically constant for every `budget >= w_last + 3` up to 4096.
             let mut tail_probe_count: Option<usize> = None;
             for &budget in budgets {
                 let mut probed = Vec::new();
@@ -520,7 +516,7 @@ fn host_row_probes_and_width_evals_stay_constant_up_to_budget_4096() {
                     "{} {kind:?} budget={budget}: probed {total_probes} widths ({probed:?}) > {max_probes}",
                     class.name()
                 );
-                if budget > row.w_last() {
+                if budget >= row.w_last() + 3 {
                     if let Some(expected_tail) = tail_probe_count {
                         assert_eq!(
                             total_probes,
@@ -535,16 +531,24 @@ fn host_row_probes_and_width_evals_stay_constant_up_to_budget_4096() {
             }
             assert!(tail_probe_count.is_some());
 
-            // 2. Candidate width evaluations inside `HostRow::width_for` stay bounded by a small
-            //    constant even at `budget = 4096` (vs 4095 for O(budget)), and stay exact.
+            // 2. Candidate width evaluations inside `HostRow::width_for` stay within the analytic
+            //    step bound `analytic_max_width_evals(budget)` (O(sqrt(budget / slope)), << budget)
+            //    even at `budget = 4096` (vs 4095 for O(budget)), and stay exact.
+            assert!(
+                row.analytic_max_width_evals(4096) < 128,
+                "{} {kind:?}: analytic bound {} at budget=4096 unexpectedly large",
+                class.name(),
+                row.analytic_max_width_evals(4096)
+            );
             for &est_ns in estimates {
                 let mut evals_at_256 = None;
                 let mut evals_at_4096 = None;
                 for &budget in budgets {
                     let (got, counts) = measure_probes(|| row.width_for(budget, est_ns));
+                    let max_evals = row.analytic_max_width_evals(budget);
                     assert!(
-                        counts.width_evals <= 32,
-                        "{} {kind:?} budget={budget} est_ns={est_ns}: evaluated {} widths",
+                        counts.width_evals <= max_evals,
+                        "{} {kind:?} budget={budget} est_ns={est_ns}: evaluated {} widths > analytic bound {max_evals}",
                         class.name(),
                         counts.width_evals
                     );
@@ -600,16 +604,17 @@ fn host_row_probes_and_width_evals_stay_constant_up_to_budget_4096() {
 #[test]
 fn batch_decide_probe_counts_do_not_grow_with_budget() {
     let max_budget = 96usize;
-    let Ok(team) = threadteam::Pool::builder()
+    let host_default = DispatchCosts::host_default();
+    let team_row = HostRow::from_costs(&host_default, DispatchKind::Team);
+    let outside_row = HostRow::from_costs(&host_default, DispatchKind::Outside);
+    let team = threadteam::Pool::builder()
         .threads(max_budget)
         .spin_polls(0)
         .acquire_timeout(Duration::from_secs(10))
         .build()
         .unwrap()
         .into_team(max_budget)
-    else {
-        return;
-    };
+        .expect("96-thread team");
 
     let cases: &[(&str, usize, Work, bool)] = &[
         (
@@ -646,9 +651,10 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
         ("large batch=8 (payback)", 8, Work::paying(1e8, 1e-2), false),
     ];
 
+    let team_max_probes = team_row.max_probes();
     for &(label, batch, work, expect_zero_evals) in cases {
-        let mut probes_above_64 = Vec::new();
-        for budget in [1usize, 2, 4, 8, 16, 24, 48, 64, 65, 80, 96] {
+        let mut probes_in_tail = Vec::new();
+        for budget in [1usize, 2, 4, 8, 16, 24, 48, 64, 65, 68, 80, 96] {
             let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
             let (route, counts) = measure_probes(|| decide(&exec, batch, work));
             assert_eq!(
@@ -661,13 +667,15 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
                 "{label} budget={budget}: unexpected fallback"
             );
             assert!(
-                counts.dispatch_probes <= 11,
-                "{label} budget={budget}: {} dispatch probes > 11",
+                counts.dispatch_probes <= team_max_probes,
+                "{label} budget={budget}: {} dispatch probes > {team_max_probes}",
                 counts.dispatch_probes
             );
+            // At most two `width_for` calls on the one-lane `payback_share < 1.0` arm.
+            let max_evals = 2 * team_row.analytic_max_width_evals(budget);
             assert!(
-                counts.width_evals <= 32,
-                "{label} budget={budget}: {} width evals > 32",
+                counts.width_evals <= max_evals,
+                "{label} budget={budget}: {} width evals > {max_evals}",
                 counts.width_evals
             );
             if expect_zero_evals {
@@ -676,22 +684,24 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
                     "{label} budget={budget}: expected 0 width evals"
                 );
             }
-            if budget > 64 {
-                probes_above_64.push((budget, counts.dispatch_probes));
+            if budget >= team_row.w_last() + 3 {
+                probes_in_tail.push((budget, counts.dispatch_probes));
             }
         }
-        // Every built-in `threadteam` row has `w_last <= 64`, so probe counts for budgets 65, 80,
-        // and 96 must be identical.
-        let first = probes_above_64[0].1;
-        for &(budget, probes) in &probes_above_64 {
+        // Every built-in `threadteam` row has `w_last <= 64`, so probe counts for budgets
+        // `>= w_last + 3` (including 68, 80, 96) must be identical.
+        assert!(probes_in_tail.len() >= 3);
+        let first = probes_in_tail[0].1;
+        for &(budget, probes) in &probes_in_tail {
             assert_eq!(
                 probes, first,
-                "{label}: dispatch_probes grew at budget={budget} ({probes_above_64:?})"
+                "{label}: dispatch_probes grew at budget={budget} ({probes_in_tail:?})"
             );
         }
     }
 
-    // Plain pool (outside-pool): probe count at budget 65, 80, 96 is identical and <= 4.
+    // Plain pool (outside-pool): probe count at budgets 68, 80, 96 is identical and bounded by
+    // `outside_row.max_probes()`.
     let plain_pool = Pool::owned(
         threadteam::Pool::builder()
             .threads(max_budget)
@@ -699,13 +709,18 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
             .build()
             .unwrap(),
     );
+    let outside_max_probes = outside_row.max_probes();
     let mut plain_probes = Vec::new();
-    for budget in [65usize, 80, 96] {
+    for budget in [68usize, 80, 96] {
         let exec = Exec::new(&plain_pool, budget).unwrap();
         let (route, counts) = measure_probes(|| decide(&exec, 8, Work::all(64.0)));
         assert_eq!(route, decide_reference(&exec, 8, Work::all(64.0)));
         assert_eq!(counts.fallbacks, 0);
-        assert!(counts.dispatch_probes <= 4);
+        assert!(
+            counts.dispatch_probes <= outside_max_probes,
+            "budget={budget}: {} dispatch probes > {outside_max_probes}",
+            counts.dispatch_probes
+        );
         plain_probes.push(counts.dispatch_probes);
     }
     assert!(plain_probes.iter().all(|&p| p == plain_probes[0]));
@@ -721,7 +736,7 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
         WidthCosts::flat(Duration::from_micros(12)),
         WidthCosts::flat(Duration::from_micros(30)),
     );
-    if let Ok(custom_team) = threadteam::Pool::builder()
+    let custom_team = threadteam::Pool::builder()
         .threads(32)
         .spin_polls(0)
         .dispatch_costs(custom_costs)
@@ -729,12 +744,219 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
         .build()
         .unwrap()
         .into_team(32)
+        .expect("32-thread custom-cost team");
+    let exec = Exec::from_token(custom_team.exec(32), None, BatchPolicy::default());
+    let (route, counts) = measure_probes(|| decide(&exec, 1, Work::all(1e8)));
+    assert_eq!(route, decide_reference(&exec, 1, Work::all(1e8)));
+    assert!(counts.fallbacks > 0, "custom costs must record fallback");
+    assert!(counts.width_evals >= 31);
+}
+
+/// Regression test for custom `DispatchCosts` that agree with the host row at width 2, at every
+/// host segment endpoint, and at `budget`, while differing at an inner width (lowering `min_cost`
+/// or bending an interior segment). Such tables must NOT resolve as the host row and must fall
+/// back so the `batch > 1` lane decision matches `decide_reference`.
+#[test]
+fn inner_width_custom_costs_do_not_resolve_as_host_row() {
+    let nz = |w| NonZeroUsize::new(w).unwrap();
+    let classes = [
+        HostClass::X86_64Avx512,
+        HostClass::X86_64Avx2,
+        HostClass::Aarch64Apple,
+        HostClass::X86_64Scalar,
+        HostClass::Aarch64,
+        HostClass::Generic,
+    ];
+    let kinds = [
+        DispatchKind::Team,
+        DispatchKind::InPool,
+        DispatchKind::Outside,
+    ];
+
+    for class in classes {
+        let host = DispatchCosts::for_class(class);
+        for kind in kinds {
+            let row = HostRow::from_costs(&host, kind);
+            let endpoints = row.segment_endpoints();
+            let host_min_ns = host.min_cost(kind).as_nanos() as u64;
+            let dip = Duration::from_nanos((host_min_ns / 4).max(1));
+            assert!(dip < host.min_cost(kind));
+            let d2_ns = host.cost(kind, nz(2)).as_nanos() as u64;
+
+            // 1. Inner dip at width 3, matching width 2, every host segment endpoint, and the
+            //    extrapolated tail (so `min_cost` drops strictly below the host row's minimum).
+            let mut anchors = vec![(2usize, host.cost(kind, nz(2))), (3, dip)];
+            for &ep in &endpoints {
+                anchors.push((ep, host.cost(kind, nz(ep))));
+            }
+            let inner_dip_row = WidthCosts::from_anchors(&anchors).unwrap();
+            for &budget in &[4usize, 8, 32, 96] {
+                assert!(
+                    !row.matches_with(budget, d2_ns, |w| inner_dip_row.at(w)),
+                    "{} {kind:?} budget={budget}: inner width-3 dip wrongly matched host row",
+                    class.name()
+                );
+            }
+
+            // 2. Inner dip inside the last prefix segment (`w_last - 1` when `w_last <= 8`,
+            //    midpoint of the last segment when `w_last > 8`).
+            let prev_ep = if endpoints.len() >= 2 {
+                endpoints[endpoints.len() - 2]
+            } else {
+                2
+            };
+            let last_ep = *endpoints.last().unwrap();
+            let last_inner = prev_ep + (last_ep - prev_ep) / 2;
+            let mut last_anchors = vec![(2usize, host.cost(kind, nz(2)))];
+            for &ep in &endpoints {
+                if ep == last_ep {
+                    last_anchors.push((last_inner, dip));
+                }
+                last_anchors.push((ep, host.cost(kind, nz(ep))));
+            }
+            let last_inner_row = WidthCosts::from_anchors(&last_anchors).unwrap();
+            for &budget in &[last_ep, last_ep + 16, 96] {
+                assert!(
+                    !row.matches_with(budget, d2_ns, |w| last_inner_row.at(w)),
+                    "{} {kind:?} budget={budget}: last-segment inner dip at {last_inner} wrongly matched host row",
+                    class.name()
+                );
+            }
+
+            // 3. Tail dip inside `(w_last, budget)` while matching the entire prefix `2..=w_last`
+            //    and `budget` itself.
+            let budget = 96usize;
+            let tail_mid = row.w_last() + (budget - row.w_last()).div_ceil(2);
+            let mut tail_anchors = vec![(2usize, host.cost(kind, nz(2)))];
+            for &ep in &endpoints {
+                tail_anchors.push((ep, host.cost(kind, nz(ep))));
+            }
+            tail_anchors.push((tail_mid, dip));
+            tail_anchors.push((budget, host.cost(kind, nz(budget))));
+            let tail_dip_row = WidthCosts::from_anchors(&tail_anchors).unwrap();
+            assert!(
+                !row.matches_with(budget, d2_ns, |w| tail_dip_row.at(w)),
+                "{} {kind:?} budget={budget}: tail dip at {tail_mid} wrongly matched host row",
+                class.name()
+            );
+        }
+    }
+
+    // 4. Curve matching `X86_64Avx512` Team at widths 2, 4, 8 and in the tail via an interior
+    //    anchor at width 3: `interpolate(630, 980, 3, 8, 4) == 700 == d4`.
     {
-        let exec = Exec::from_token(custom_team.exec(32), None, BatchPolicy::default());
-        let (route, counts) = measure_probes(|| decide(&exec, 1, Work::all(1e8)));
-        assert_eq!(route, decide_reference(&exec, 1, Work::all(1e8)));
-        assert!(counts.fallbacks > 0, "custom costs must record fallback");
-        assert!(counts.width_evals >= 31);
+        let host = DispatchCosts::for_class(HostClass::X86_64Avx512);
+        let row = HostRow::from_costs(&host, DispatchKind::Team);
+        let h2 = host.cost(DispatchKind::Team, nz(2));
+        let h4 = host.cost(DispatchKind::Team, nz(4));
+        let h8 = host.cost(DispatchKind::Team, nz(8));
+        let custom =
+            WidthCosts::from_anchors(&[(2, h2), (3, Duration::from_nanos(630)), (8, h8)]).unwrap();
+        assert_eq!(custom.at(nz(4)), h4);
+        assert_eq!(custom.at(nz(32)), host.cost(DispatchKind::Team, nz(32)));
+        assert!(
+            !row.matches_with(32, h2.as_nanos() as u64, |w| custom.at(w)),
+            "custom [(2,h2),(3,630ns),(8,h8)] curve wrongly matched AVX512 Team row"
+        );
+    }
+
+    // 5. Non-midpoint inner-width dips on `X86_64Avx2` Team (`[8, 12]` at 9, `[16, 24]` at 17),
+    //    matching all 10 host anchors and the extrapolated tail.
+    {
+        let host = DispatchCosts::for_class(HostClass::X86_64Avx2);
+        let row = HostRow::from_costs(&host, DispatchKind::Team);
+        let endpoints = row.segment_endpoints();
+        let d2_ns = host.cost(DispatchKind::Team, nz(2)).as_nanos() as u64;
+        let dip = Duration::from_nanos(100);
+        for inner_w in [9usize, 17usize] {
+            let mut anchors = vec![(2usize, host.cost(DispatchKind::Team, nz(2)))];
+            for &ep in &endpoints {
+                anchors.push((ep, host.cost(DispatchKind::Team, nz(ep))));
+            }
+            anchors.push((inner_w, dip));
+            anchors.sort_by_key(|&(w, _)| w);
+            let custom = WidthCosts::from_anchors(&anchors).unwrap();
+            assert!(
+                !row.matches_with(96, d2_ns, |w| custom.at(w)),
+                "AVX2 Team non-midpoint inner dip at {inner_w} wrongly matched host row"
+            );
+        }
+    }
+
+    // 6. End-to-end on real `Team` tokens for the current host: a custom `DispatchCosts` whose
+    //    Team row matches width 2, every host segment endpoint, and `budget` while dipping below
+    //    `host.min_cost(Team)` at an inner width (both width 3 and tail midpoint) must NOT resolve
+    //    as the host row, must fall back, and must produce the exact lane fan-out (`lanes == 4`)
+    //    instead of staying at `lanes == 1`.
+    let host_default = DispatchCosts::host_default();
+    let host_row = HostRow::from_costs(&host_default, DispatchKind::Team);
+    let endpoints = host_row.segment_endpoints();
+    let host_min_ns = host_default.min_cost(DispatchKind::Team).as_nanos() as u64;
+    let dip_ns = (host_min_ns / 4).max(1);
+    let dip = Duration::from_nanos(dip_ns);
+
+    let mut inner3_anchors = vec![
+        (2usize, host_default.cost(DispatchKind::Team, nz(2))),
+        (3, dip),
+    ];
+    for &ep in &endpoints {
+        inner3_anchors.push((ep, host_default.cost(DispatchKind::Team, nz(ep))));
+    }
+    let inner3_costs = host_default.with(
+        DispatchKind::Team,
+        WidthCosts::from_anchors(&inner3_anchors).unwrap(),
+    );
+
+    let budget = host_row.w_last().max(16) + 16;
+    let tail_mid = host_row.w_last() + (budget - host_row.w_last()).div_ceil(2);
+    let mut tail_anchors = vec![(2usize, host_default.cost(DispatchKind::Team, nz(2)))];
+    for &ep in &endpoints {
+        tail_anchors.push((ep, host_default.cost(DispatchKind::Team, nz(ep))));
+    }
+    tail_anchors.push((tail_mid, dip));
+    tail_anchors.push((budget, host_default.cost(DispatchKind::Team, nz(budget))));
+    let tail_costs = host_default.with(
+        DispatchKind::Team,
+        WidthCosts::from_anchors(&tail_anchors).unwrap(),
+    );
+
+    // Choose `total_ns` strictly between `3 * dip_ns` and `3 * host_min_ns` so that a misidentified
+    // host row would fail `width_exceeds_one` (`lanes == 1`), whereas the custom costs pay at the
+    // dipped inner width and fan out to `lanes == 4`.
+    let target_total_ns = 3 * dip_ns + (3 * host_min_ns - 3 * dip_ns) / 2;
+    let batch = 4usize;
+    let policy = BatchPolicy::default();
+    let work = Work::all((target_total_ns as f64 / batch as f64) * policy.model.muladds_per_ns);
+
+    for (tag, custom_costs) in [
+        ("inner-width-3", inner3_costs),
+        ("tail-midpoint", tail_costs),
+    ] {
+        let team = threadteam::Pool::builder()
+            .threads(budget)
+            .spin_polls(0)
+            .dispatch_costs(custom_costs)
+            .acquire_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+            .into_team(budget)
+            .expect("custom-cost team");
+        let exec = Exec::from_token(team.exec(budget), None, policy);
+        assert!(
+            resolve_host_row(exec.token_ref()).is_none(),
+            "{tag}: custom inner-width costs must not resolve as host row"
+        );
+        let expected = decide_reference(&exec, batch, work);
+        assert_eq!(
+            expected.lanes, batch,
+            "{tag}: expected lane fan-out at inner dip (host_min_ns={host_min_ns}, dip_ns={dip_ns})"
+        );
+        let (got, counts) = measure_probes(|| decide(&exec, batch, work));
+        assert_eq!(got, expected, "{tag}: route diverged from decide_reference");
+        assert!(
+            counts.fallbacks > 0,
+            "{tag}: custom inner-width costs must take the fallback path"
+        );
     }
 }
 
@@ -745,16 +967,14 @@ fn batch_decide_probe_counts_do_not_grow_with_budget() {
 #[ignore = "timing check; deterministic probe-count tests gate CI"]
 fn auto_decision_cost_is_independent_of_budget() {
     let max_budget = 96usize;
-    let Ok(team) = threadteam::Pool::builder()
+    let team = threadteam::Pool::builder()
         .threads(max_budget)
         .spin_polls(0)
         .acquire_timeout(Duration::from_secs(10))
         .build()
         .unwrap()
         .into_team(max_budget)
-    else {
-        return;
-    };
+        .expect("96-thread team");
 
     let cases: &[(&str, usize, Work)] = &[
         (
