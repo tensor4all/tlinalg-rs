@@ -292,7 +292,8 @@ fn decide_matches_reference_on_grid_of_budgets() {
         }
     }
 
-    // 4. Custom `DispatchCosts` (exercises the fallback path).
+    // 4. Custom `DispatchCosts` (exercises the fallback path), including a curve that agrees with
+    // `host_default()` at width 2 and at the last anchor while differing at an interior anchor.
     let custom_costs = DispatchCosts::new(
         WidthCosts::from_anchors(&[
             (2, Duration::from_micros(5)),
@@ -302,18 +303,31 @@ fn decide_matches_reference_on_grid_of_budgets() {
         WidthCosts::flat(Duration::from_micros(12)),
         WidthCosts::flat(Duration::from_micros(30)),
     );
-    if let Ok(team) = threadteam::Pool::builder()
-        .threads(32)
-        .spin_polls(0)
-        .dispatch_costs(custom_costs)
-        .acquire_timeout(Duration::from_secs(10))
-        .build()
-        .unwrap()
-        .into_team(32)
-    {
-        for &budget in &[1usize, 2, 8, 16, 32] {
-            let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
-            check_exec("team-custom", &exec, budget);
+    let host_default = DispatchCosts::host_default();
+    let d2_team = host_default.cost(DispatchKind::Team, NonZeroUsize::new(2).unwrap());
+    let d8_team = host_default.cost(DispatchKind::Team, NonZeroUsize::new(8).unwrap());
+    let interior_diff_costs = host_default.with(
+        DispatchKind::Team,
+        WidthCosts::from_anchors(&[(2, d2_team), (4, Duration::from_micros(50)), (8, d8_team)])
+            .unwrap(),
+    );
+    for (tag, costs) in [
+        ("team-custom", custom_costs),
+        ("team-custom-interior", interior_diff_costs),
+    ] {
+        if let Ok(team) = threadteam::Pool::builder()
+            .threads(32)
+            .spin_polls(0)
+            .dispatch_costs(costs)
+            .acquire_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+            .into_team(32)
+        {
+            for &budget in &[1usize, 2, 6, 8, 16, 32] {
+                let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
+                check_exec(tag, &exec, budget);
+            }
         }
     }
 }

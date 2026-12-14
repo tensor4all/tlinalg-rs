@@ -39,6 +39,7 @@ const TAIL_VERIFY_WIDTHS: &[usize] = &[192, 256, 512, 1024, 4096];
 struct Segment {
     a: usize,
     b: usize,
+    b_nz: NonZeroUsize,
     da: u64,
     db: u64,
 }
@@ -163,9 +164,12 @@ impl HostRow {
 
         let mut prefix_min = vec![u64::MAX; w_last + 1];
         let mut running = u64::MAX;
-        for k in 2..=w_last {
-            running = running.min(prefix_ns[k]);
-            prefix_min[k] = running;
+        for (&d, slot) in prefix_ns[2..=w_last]
+            .iter()
+            .zip(&mut prefix_min[2..=w_last])
+        {
+            running = running.min(d);
+            *slot = running;
         }
 
         let mut segments = Vec::new();
@@ -184,6 +188,7 @@ impl HostRow {
             segments.push(Segment {
                 a,
                 b,
+                b_nz: NonZeroUsize::new(b).expect("segment endpoint > 2"),
                 da: prefix_ns[a],
                 db: prefix_ns[b],
             });
@@ -226,13 +231,21 @@ impl HostRow {
             return false;
         }
         if budget > 2 {
-            let b_nz = NonZeroUsize::new(budget).expect("budget > 2");
-            if duration_to_ns(token.dispatch_cost(b_nz)) != self.ns_at(budget) {
-                return false;
+            let mut checked_budget = false;
+            for seg in &self.segments {
+                if seg.b > budget {
+                    break;
+                }
+                if duration_to_ns(token.dispatch_cost(seg.b_nz)) != seg.db {
+                    return false;
+                }
+                if seg.b == budget {
+                    checked_budget = true;
+                }
             }
-            if budget > self.w_last {
-                let w_nz = NonZeroUsize::new(self.w_last).expect("w_last >= 2");
-                if duration_to_ns(token.dispatch_cost(w_nz)) != self.ns_last {
+            if !checked_budget {
+                let b_nz = NonZeroUsize::new(budget).expect("budget > 2");
+                if duration_to_ns(token.dispatch_cost(b_nz)) != self.ns_at(budget) {
                     return false;
                 }
             }
@@ -410,8 +423,14 @@ impl HostRow {
             }
 
             if b - seg.a <= 4 {
-                for k in (seg.a + 1)..=b {
-                    Self::consider(k, self.prefix_ns[k], est_ns, est, best, best_obj);
+                for (k, &d_ns) in self
+                    .prefix_ns
+                    .iter()
+                    .enumerate()
+                    .take(b + 1)
+                    .skip(seg.a + 1)
+                {
+                    Self::consider(k, d_ns, est_ns, est, best, best_obj);
                 }
                 continue;
             }
