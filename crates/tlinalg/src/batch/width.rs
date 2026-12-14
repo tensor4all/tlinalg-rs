@@ -15,11 +15,81 @@
 
 use core::num::NonZeroUsize;
 use core::time::Duration;
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 use threadteam::{DispatchCosts, DispatchKind};
 
 use super::LANE_SECTIONS;
+
+/// Per-call probe counters recorded under `#[cfg(test)]` so unit tests can assert deterministically
+/// that the `Auto` width decision performs O(1) dispatch-cost probes and O(1) candidate width
+/// evaluations, independent of the token's budget.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ProbeCounts {
+    /// Number of `dispatch_cost` probes performed (or `budget - 1` per O(budget) fallback).
+    pub(super) dispatch_probes: usize,
+    /// Number of candidate widths examined inside `HostRow::width_for` (or `budget - 1` per
+    /// O(budget) fallback).
+    pub(super) width_evals: usize,
+    /// Number of times the O(budget) `token.width_for` fallback path ran.
+    pub(super) fallbacks: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    static PROBES: Cell<ProbeCounts> = const {
+        Cell::new(ProbeCounts {
+            dispatch_probes: 0,
+            width_evals: 0,
+            fallbacks: 0,
+        })
+    };
+}
+
+#[cfg(test)]
+#[inline]
+fn record_dispatch_probe() {
+    PROBES.with(|c| {
+        let mut v = c.get();
+        v.dispatch_probes += 1;
+        c.set(v);
+    });
+}
+
+#[cfg(test)]
+#[inline]
+fn record_width_eval() {
+    PROBES.with(|c| {
+        let mut v = c.get();
+        v.width_evals += 1;
+        c.set(v);
+    });
+}
+
+#[cfg(test)]
+#[inline]
+fn record_fallback(budget: usize) {
+    let scanned = budget.saturating_sub(1);
+    PROBES.with(|c| {
+        let mut v = c.get();
+        v.fallbacks += 1;
+        v.dispatch_probes += scanned;
+        v.width_evals += scanned;
+        c.set(v);
+    });
+}
+
+/// Runs `f` and returns its result together with the probe counts recorded on this thread.
+#[cfg(test)]
+pub(super) fn measure_probes<R>(f: impl FnOnce() -> R) -> (R, ProbeCounts) {
+    PROBES.with(|c| c.set(ProbeCounts::default()));
+    let result = f();
+    let counts = PROBES.with(Cell::get);
+    (result, counts)
+}
 
 /// Width 2, used as the first non-trivial probe width.
 const TWO: NonZeroUsize = match NonZeroUsize::new(2) {
@@ -225,8 +295,26 @@ impl HostRow {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn w_last(&self) -> usize {
+        self.w_last
+    }
+
+    #[cfg(test)]
+    pub(super) fn segment_count(&self) -> usize {
+        self.segments.len()
+    }
+
+    /// Verifies that a cost oracle matches this cached row on `2..=budget` using only the row's
+    /// segment endpoints and `budget` (at most `segments.len() + 1` calls to `cost`, plus the
+    /// caller's initial probe at width 2).
     #[inline]
-    fn matches_token(&self, token: &threadteam::Exec<'_>, budget: usize, d2_ns: u64) -> bool {
+    pub(super) fn matches_with(
+        &self,
+        budget: usize,
+        d2_ns: u64,
+        mut cost: impl FnMut(NonZeroUsize) -> Duration,
+    ) -> bool {
         if !self.linear_tail || d2_ns != self.prefix_ns[2] {
             return false;
         }
@@ -236,7 +324,9 @@ impl HostRow {
                 if seg.b > budget {
                     break;
                 }
-                if duration_to_ns(token.dispatch_cost(seg.b_nz)) != seg.db {
+                #[cfg(test)]
+                record_dispatch_probe();
+                if duration_to_ns(cost(seg.b_nz)) != seg.db {
                     return false;
                 }
                 if seg.b == budget {
@@ -245,12 +335,19 @@ impl HostRow {
             }
             if !checked_budget {
                 let b_nz = NonZeroUsize::new(budget).expect("budget > 2");
-                if duration_to_ns(token.dispatch_cost(b_nz)) != self.ns_at(budget) {
+                #[cfg(test)]
+                record_dispatch_probe();
+                if duration_to_ns(cost(b_nz)) != self.ns_at(budget) {
                     return false;
                 }
             }
         }
         true
+    }
+
+    #[inline]
+    fn matches_token(&self, token: &threadteam::Exec<'_>, budget: usize, d2_ns: u64) -> bool {
+        self.matches_with(budget, d2_ns, |w| token.dispatch_cost(w))
     }
 
     /// Whether `width_for` for `sections = 1` returns a width greater than 1.
@@ -289,6 +386,8 @@ impl HostRow {
 
     #[inline]
     fn consider(k: usize, d_ns: u64, est_ns: u64, est: f64, best: &mut usize, best_obj: &mut f64) {
+        #[cfg(test)]
+        record_width_eval();
         if u128::from(est_ns) < 3 * u128::from(d_ns) {
             return;
         }
@@ -363,6 +462,8 @@ impl HostRow {
             k -= 1;
             let g = slope * k as f64 + est / k as f64;
             if g > *best_obj + 1.0 + 1e-11 * (*best_obj) {
+                #[cfg(test)]
+                record_width_eval();
                 break;
             }
             Self::consider(
@@ -379,6 +480,8 @@ impl HostRow {
             k += 1;
             let g = slope * k as f64 + est / k as f64;
             if g > *best_obj + 1.0 + 1e-11 * (*best_obj) {
+                #[cfg(test)]
+                record_width_eval();
                 break;
             }
             Self::consider(
@@ -474,6 +577,8 @@ impl HostRow {
                 k -= 1;
                 let g = seg.da as f64 + slope * (k - seg.a) as f64 + est / k as f64;
                 if g > *best_obj + 1.0 + 1e-11 * (*best_obj) {
+                    #[cfg(test)]
+                    record_width_eval();
                     break;
                 }
                 Self::consider(k, self.prefix_ns[k], est_ns, est, best, best_obj);
@@ -483,6 +588,8 @@ impl HostRow {
                 k += 1;
                 let g = seg.da as f64 + slope * (k - seg.a) as f64 + est / k as f64;
                 if g > *best_obj + 1.0 + 1e-11 * (*best_obj) {
+                    #[cfg(test)]
+                    record_width_eval();
                     break;
                 }
                 Self::consider(k, self.prefix_ns[k], est_ns, est, best, best_obj);
@@ -498,6 +605,8 @@ pub(super) fn resolve_host_row(token: &threadteam::Exec<'_>) -> Option<&'static 
     if budget < 2 {
         return None;
     }
+    #[cfg(test)]
+    record_dispatch_probe();
     let d2 = token.dispatch_cost(TWO);
     if d2 == Duration::MAX {
         return None;
@@ -528,7 +637,11 @@ pub(super) fn width_exceeds_one(
     let dur = ns_duration(serial_ns);
     match row {
         Some(row) => row.width_exceeds_one(budget, duration_to_ns(dur)),
-        None => token.width_for(dur, LANE_SECTIONS).get() > 1,
+        None => {
+            #[cfg(test)]
+            record_fallback(budget);
+            token.width_for(dur, LANE_SECTIONS).get() > 1
+        }
     }
 }
 
@@ -543,6 +656,10 @@ pub(super) fn width_for(
     let dur = ns_duration(serial_ns);
     match row {
         Some(row) => row.width_for(budget, duration_to_ns(dur)),
-        None => token.width_for(dur, LANE_SECTIONS).get(),
+        None => {
+            #[cfg(test)]
+            record_fallback(budget);
+            token.width_for(dur, LANE_SECTIONS).get()
+        }
     }
 }

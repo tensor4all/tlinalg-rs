@@ -5,11 +5,12 @@ use core::time::Duration;
 use std::hint::black_box;
 use std::time::Instant;
 
+use num_complex::{Complex32, Complex64};
 use tcontract_exec::batch::{BatchPolicy, BatchQuery, BatchStrategy, WorkModel};
 use tcontract_exec::{Exec, Pool};
 use threadteam::{width_for_by, DispatchCosts, DispatchKind, HostClass, WidthCosts};
 
-use crate::batch::width::HostRow;
+use crate::batch::width::{measure_probes, HostRow};
 use crate::batch::{decide, item_ns, Route, Work, LANE_SECTIONS};
 
 /// Exact pre-#140 `batch::decide` implementation (calling `Exec::width_for` and
@@ -348,10 +349,400 @@ fn median_ns(rounds: usize, iters: usize, mut f: impl FnMut()) -> f64 {
     samples[samples.len() / 2]
 }
 
-/// Checks that the `Auto` decision cost does not scale with the budget: at `budget = 96` it stays
-/// flat relative to `budget = 16` (and within a small constant of `budget = 1`), and is much
-/// faster than the O(budget) reference scan at `budget = 96`.
+/// Pins the chosen route (`decide` vs `decide_reference`) for a representative table of
+/// `(family, shape, dtype, batch, budget)` cases across real and complex dtypes, and confirms the
+/// fast path handles every entry without falling back to the O(budget) scan.
 #[test]
+fn chosen_width_table_matches_reference_across_shapes_dtypes_and_budgets() {
+    let max_budget = 96usize;
+    let Ok(team) = threadteam::Pool::builder()
+        .threads(max_budget)
+        .spin_polls(0)
+        .acquire_timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+        .into_team(max_budget)
+    else {
+        return;
+    };
+
+    let cases: Vec<(&str, Work)> = vec![
+        (
+            "lu f32 9x15",
+            Work::all(crate::lu::estimate_work::<f32>(9, 15)),
+        ),
+        (
+            "lu f64 9x15",
+            Work::all(crate::lu::estimate_work::<f64>(9, 15)),
+        ),
+        (
+            "lu c32 9x15",
+            Work::all(crate::lu::estimate_work::<Complex32>(9, 15)),
+        ),
+        (
+            "lu c64 9x15",
+            Work::all(crate::lu::estimate_work::<Complex64>(9, 15)),
+        ),
+        (
+            "lu f64 256x256",
+            Work::all(crate::lu::estimate_work::<f64>(256, 256)),
+        ),
+        (
+            "lu c64 256x256",
+            Work::all(crate::lu::estimate_work::<Complex64>(256, 256)),
+        ),
+        (
+            "lu f64 1024x1024",
+            Work::all(crate::lu::estimate_work::<f64>(1024, 1024)),
+        ),
+        (
+            "eig f64 2x2",
+            Work::all(crate::eig::estimate_work::<f64>(2)),
+        ),
+        (
+            "eig c64 133x133",
+            Work::all(crate::eig::estimate_work::<Complex64>(133)),
+        ),
+        (
+            "cholesky f64 128x128",
+            Work::all(crate::cholesky::estimate_work::<f64>(128)),
+        ),
+        (
+            "cholesky c64 256x256",
+            Work::all(crate::cholesky::estimate_work::<Complex64>(256)),
+        ),
+        ("svd f32 48x48", crate::svd::work_for_test::<f32>(48, 48)),
+        (
+            "svd f64 256x256",
+            crate::svd::work_for_test::<f64>(256, 256),
+        ),
+        (
+            "svd c64 256x64",
+            crate::svd::work_for_test::<Complex64>(256, 64),
+        ),
+        (
+            "svd c64 512x512",
+            crate::svd::work_for_test::<Complex64>(512, 512),
+        ),
+        ("qr f32 128x128", crate::qr::work_for_test::<f32>(128, 128)),
+        ("qr f64 256x256", crate::qr::work_for_test::<f64>(256, 256)),
+        (
+            "qr c32 256x64",
+            crate::qr::work_for_test::<Complex32>(256, 64),
+        ),
+        (
+            "qr c64 512x512",
+            crate::qr::work_for_test::<Complex64>(512, 512),
+        ),
+        ("eigh f64 256x256", crate::eigh::work_for_test::<f64>(256)),
+        (
+            "eigh c64 512x512",
+            crate::eigh::work_for_test::<Complex64>(512),
+        ),
+    ];
+
+    for &budget in &[1usize, 2, 4, 8, 16, 24, 48, 64, 96] {
+        let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
+        for &batch in &[1usize, 4, 16] {
+            for &(label, work) in &cases {
+                let (got, counts) = measure_probes(|| decide(&exec, batch, work));
+                let expected = decide_reference(&exec, batch, work);
+                assert_eq!(
+                    got, expected,
+                    "{label} batch={batch} budget={budget}: route changed"
+                );
+                assert_eq!(
+                    counts.fallbacks, 0,
+                    "{label} batch={batch} budget={budget}: fell back to O(budget) scan"
+                );
+            }
+        }
+    }
+}
+
+/// Deterministically verifies across all built-in `HostClass`es and `DispatchKind`s that the
+/// number of `dispatch_cost` probes and candidate widths evaluated by `HostRow` is bounded by a
+/// small constant and stays flat from `budget = 2` up to `budget = 4096` (so a regression to an
+/// O(budget) scan fails immediately, without relying on wall-clock timing).
+#[test]
+fn host_row_probes_and_width_evals_stay_constant_up_to_budget_4096() {
+    let classes = [
+        HostClass::X86_64Avx512,
+        HostClass::X86_64Avx2,
+        HostClass::Aarch64Apple,
+        HostClass::X86_64Scalar,
+        HostClass::Aarch64,
+        HostClass::Generic,
+    ];
+    let kinds = [
+        DispatchKind::Team,
+        DispatchKind::InPool,
+        DispatchKind::Outside,
+    ];
+    let budgets: &[usize] = &[
+        2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 65, 96, 128, 256, 512, 1024, 2048, 4096,
+    ];
+    let estimates: &[u64] = &[
+        0,
+        31,
+        1_000,
+        50_000,
+        500_000,
+        5_000_000,
+        100_000_000,
+        1_000_000_000_000,
+        u64::MAX,
+    ];
+
+    for class in classes {
+        let costs = DispatchCosts::for_class(class);
+        for kind in kinds {
+            let row = HostRow::from_costs(&costs, kind);
+            let max_probes = 1 + row.segment_count() + 1;
+            let d2_ns = costs.cost(kind, NonZeroUsize::new(2).unwrap()).as_nanos() as u64;
+
+            // 1. Dispatch-cost probe count in `matches_with` is bounded by `segments + 2` and is
+            //    identically constant for every `budget > w_last` up to 4096.
+            let mut tail_probe_count: Option<usize> = None;
+            for &budget in budgets {
+                let mut probed = Vec::new();
+                let (matched, counts) = measure_probes(|| {
+                    row.matches_with(budget, d2_ns, |w| {
+                        probed.push(w.get());
+                        costs.cost(kind, w)
+                    })
+                });
+                assert!(matched, "{} {kind:?} budget={budget}", class.name());
+                let total_probes = 1 + probed.len();
+                assert_eq!(counts.dispatch_probes, probed.len());
+                assert!(
+                    total_probes <= max_probes,
+                    "{} {kind:?} budget={budget}: probed {total_probes} widths ({probed:?}) > {max_probes}",
+                    class.name()
+                );
+                if budget > row.w_last() {
+                    if let Some(expected_tail) = tail_probe_count {
+                        assert_eq!(
+                            total_probes,
+                            expected_tail,
+                            "{} {kind:?} budget={budget}: probe count grew from {expected_tail} to {total_probes}",
+                            class.name()
+                        );
+                    } else {
+                        tail_probe_count = Some(total_probes);
+                    }
+                }
+            }
+            assert!(tail_probe_count.is_some());
+
+            // 2. Candidate width evaluations inside `HostRow::width_for` stay bounded by a small
+            //    constant even at `budget = 4096` (vs 4095 for O(budget)), and stay exact.
+            for &est_ns in estimates {
+                let mut evals_at_256 = None;
+                let mut evals_at_4096 = None;
+                for &budget in budgets {
+                    let (got, counts) = measure_probes(|| row.width_for(budget, est_ns));
+                    assert!(
+                        counts.width_evals <= 32,
+                        "{} {kind:?} budget={budget} est_ns={est_ns}: evaluated {} widths",
+                        class.name(),
+                        counts.width_evals
+                    );
+                    if est_ns <= 31 {
+                        assert_eq!(
+                            counts.width_evals,
+                            0,
+                            "{} {kind:?} budget={budget} est_ns={est_ns}: tiny estimate should reject in O(1)",
+                            class.name()
+                        );
+                    }
+                    if budget == 256 {
+                        evals_at_256 = Some(counts.width_evals);
+                    }
+                    if budget == 4096 {
+                        evals_at_4096 = Some(counts.width_evals);
+                        let expected = width_for_by(
+                            Duration::from_nanos(est_ns),
+                            1,
+                            NonZeroUsize::new(budget).unwrap(),
+                            |w| costs.cost(kind, w),
+                        )
+                        .get();
+                        assert_eq!(
+                            got,
+                            expected,
+                            "{} {kind:?} budget={budget} est_ns={est_ns}",
+                            class.name()
+                        );
+                    }
+                }
+                // For fixed estimates whose optimum lies well below 256 (tiny/medium) or well
+                // above 4096 (huge), width evaluations at budget 4096 must not grow over 256.
+                if matches!(
+                    est_ns,
+                    0 | 31 | 1_000 | 50_000 | 500_000 | 1_000_000_000_000
+                ) {
+                    assert_eq!(
+                        evals_at_4096,
+                        evals_at_256,
+                        "{} {kind:?} est_ns={est_ns}: width evals grew between budget 256 and 4096",
+                        class.name()
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Deterministically verifies on real `Exec` tokens (team and plain pool) that `batch::decide`
+/// never falls back to the O(budget) scan on host-default costs, keeps its probe count strictly
+/// constant once `budget > w_last`, and properly records fallbacks on custom `DispatchCosts`.
+#[test]
+fn batch_decide_probe_counts_do_not_grow_with_budget() {
+    let max_budget = 96usize;
+    let Ok(team) = threadteam::Pool::builder()
+        .threads(max_budget)
+        .spin_polls(0)
+        .acquire_timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+        .into_team(max_budget)
+    else {
+        return;
+    };
+
+    let cases: &[(&str, usize, Work, bool)] = &[
+        (
+            "lu 9x15 (tiny)",
+            1,
+            Work::all(crate::lu::estimate_work::<f64>(9, 15)),
+            true,
+        ),
+        (
+            "eig 2x2 (tiny)",
+            1,
+            Work::all(crate::eig::estimate_work::<f64>(2)),
+            true,
+        ),
+        (
+            "svd 256x256 (payback cap)",
+            1,
+            crate::svd::work_for_test::<f64>(256, 256),
+            true,
+        ),
+        (
+            "qr 512x512 (mid width)",
+            1,
+            crate::qr::work_for_test::<f64>(512, 512),
+            false,
+        ),
+        (
+            "lu 1024x1024 (max width)",
+            1,
+            Work::all(crate::lu::estimate_work::<f64>(1024, 1024)),
+            false,
+        ),
+        ("tiny batch=8", 8, Work::all(64.0), true),
+        ("large batch=8 (payback)", 8, Work::paying(1e8, 1e-2), false),
+    ];
+
+    for &(label, batch, work, expect_zero_evals) in cases {
+        let mut probes_above_64 = Vec::new();
+        for budget in [1usize, 2, 4, 8, 16, 24, 48, 64, 65, 80, 96] {
+            let exec = Exec::from_token(team.exec(budget), None, BatchPolicy::default());
+            let (route, counts) = measure_probes(|| decide(&exec, batch, work));
+            assert_eq!(
+                route,
+                decide_reference(&exec, batch, work),
+                "{label} budget={budget}"
+            );
+            assert_eq!(
+                counts.fallbacks, 0,
+                "{label} budget={budget}: unexpected fallback"
+            );
+            assert!(
+                counts.dispatch_probes <= 11,
+                "{label} budget={budget}: {} dispatch probes > 11",
+                counts.dispatch_probes
+            );
+            assert!(
+                counts.width_evals <= 32,
+                "{label} budget={budget}: {} width evals > 32",
+                counts.width_evals
+            );
+            if expect_zero_evals {
+                assert_eq!(
+                    counts.width_evals, 0,
+                    "{label} budget={budget}: expected 0 width evals"
+                );
+            }
+            if budget > 64 {
+                probes_above_64.push((budget, counts.dispatch_probes));
+            }
+        }
+        // Every built-in `threadteam` row has `w_last <= 64`, so probe counts for budgets 65, 80,
+        // and 96 must be identical.
+        let first = probes_above_64[0].1;
+        for &(budget, probes) in &probes_above_64 {
+            assert_eq!(
+                probes, first,
+                "{label}: dispatch_probes grew at budget={budget} ({probes_above_64:?})"
+            );
+        }
+    }
+
+    // Plain pool (outside-pool): probe count at budget 65, 80, 96 is identical and <= 4.
+    let plain_pool = Pool::owned(
+        threadteam::Pool::builder()
+            .threads(max_budget)
+            .spin_polls(0)
+            .build()
+            .unwrap(),
+    );
+    let mut plain_probes = Vec::new();
+    for budget in [65usize, 80, 96] {
+        let exec = Exec::new(&plain_pool, budget).unwrap();
+        let (route, counts) = measure_probes(|| decide(&exec, 8, Work::all(64.0)));
+        assert_eq!(route, decide_reference(&exec, 8, Work::all(64.0)));
+        assert_eq!(counts.fallbacks, 0);
+        assert!(counts.dispatch_probes <= 4);
+        plain_probes.push(counts.dispatch_probes);
+    }
+    assert!(plain_probes.iter().all(|&p| p == plain_probes[0]));
+
+    // Sanity check on the instrumentation itself: a token with custom `DispatchCosts` enters the
+    // fallback path and reports `fallbacks > 0` and `width_evals >= budget - 1`.
+    let custom_costs = DispatchCosts::new(
+        WidthCosts::from_anchors(&[
+            (2, Duration::from_micros(5)),
+            (16, Duration::from_micros(1)),
+        ])
+        .unwrap(),
+        WidthCosts::flat(Duration::from_micros(12)),
+        WidthCosts::flat(Duration::from_micros(30)),
+    );
+    if let Ok(custom_team) = threadteam::Pool::builder()
+        .threads(32)
+        .spin_polls(0)
+        .dispatch_costs(custom_costs)
+        .acquire_timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+        .into_team(32)
+    {
+        let exec = Exec::from_token(custom_team.exec(32), None, BatchPolicy::default());
+        let (route, counts) = measure_probes(|| decide(&exec, 1, Work::all(1e8)));
+        assert_eq!(route, decide_reference(&exec, 1, Work::all(1e8)));
+        assert!(counts.fallbacks > 0, "custom costs must record fallback");
+        assert!(counts.width_evals >= 31);
+    }
+}
+
+/// Timing check that the `Auto` decision cost does not scale with the budget: at `budget = 96` it
+/// stays flat relative to `budget = 16` and beats the O(budget) reference scan. Kept `#[ignore]`
+/// so CI is gated by the deterministic probe-count tests above without wall-clock flakiness.
+#[test]
+#[ignore = "timing check; deterministic probe-count tests gate CI"]
 fn auto_decision_cost_is_independent_of_budget() {
     let max_budget = 96usize;
     let Ok(team) = threadteam::Pool::builder()
