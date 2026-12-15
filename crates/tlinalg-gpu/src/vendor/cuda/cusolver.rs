@@ -746,6 +746,144 @@ type GesvdjC64Fn = unsafe extern "C" fn(
     GesvdjInfoRaw,
 ) -> CusolverStatus;
 
+// CUDA 13.2 cusolverDn.h, gesvdjBatched: batchSize is last and there is no econ.
+type GesvdjBatchedBufferSizeF32Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *const f32,
+    i32,
+    *const f32,
+    *const f32,
+    i32,
+    *const f32,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedBufferSizeF64Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *const f64,
+    i32,
+    *const f64,
+    *const f64,
+    i32,
+    *const f64,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedBufferSizeC32Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *const Complex32,
+    i32,
+    *const f32,
+    *const Complex32,
+    i32,
+    *const Complex32,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedBufferSizeC64Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *const Complex64,
+    i32,
+    *const f64,
+    *const Complex64,
+    i32,
+    *const Complex64,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedF32Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *mut f32,
+    i32,
+    *mut f32,
+    *mut f32,
+    i32,
+    *mut f32,
+    i32,
+    *mut f32,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedF64Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *mut f64,
+    i32,
+    *mut f64,
+    *mut f64,
+    i32,
+    *mut f64,
+    i32,
+    *mut f64,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedC32Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *mut Complex32,
+    i32,
+    *mut f32,
+    *mut Complex32,
+    i32,
+    *mut Complex32,
+    i32,
+    *mut Complex32,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+type GesvdjBatchedC64Fn = unsafe extern "C" fn(
+    CusolverDnHandleRaw,
+    CusolverEigMode,
+    i32,
+    i32,
+    *mut Complex64,
+    i32,
+    *mut f64,
+    *mut Complex64,
+    i32,
+    *mut Complex64,
+    i32,
+    *mut Complex64,
+    i32,
+    *mut i32,
+    GesvdjInfoRaw,
+    i32,
+) -> CusolverStatus;
+
 type SyevdBufferSizeF32Fn = unsafe extern "C" fn(
     CusolverDnHandleRaw,
     CusolverEigMode,
@@ -1227,6 +1365,14 @@ pub struct CusolverVtable {
     dgesvdj: GesvdjF64Fn,
     cgesvdj: GesvdjC32Fn,
     zgesvdj: GesvdjC64Fn,
+    sgesvdj_batched_buffer_size: GesvdjBatchedBufferSizeF32Fn,
+    dgesvdj_batched_buffer_size: GesvdjBatchedBufferSizeF64Fn,
+    cgesvdj_batched_buffer_size: GesvdjBatchedBufferSizeC32Fn,
+    zgesvdj_batched_buffer_size: GesvdjBatchedBufferSizeC64Fn,
+    sgesvdj_batched: GesvdjBatchedF32Fn,
+    dgesvdj_batched: GesvdjBatchedF64Fn,
+    cgesvdj_batched: GesvdjBatchedC32Fn,
+    zgesvdj_batched: GesvdjBatchedC64Fn,
     ssyevd_buffer_size: SyevdBufferSizeF32Fn,
     dsyevd_buffer_size: SyevdBufferSizeF64Fn,
     cheevd_buffer_size: SyevdBufferSizeC32Fn,
@@ -1355,6 +1501,30 @@ impl CusolverVtable {
                 dgesvdj: load_symbol(lib, b"cusolverDnDgesvdj\0", "cuSOLVER")?,
                 cgesvdj: load_symbol(lib, b"cusolverDnCgesvdj\0", "cuSOLVER")?,
                 zgesvdj: load_symbol(lib, b"cusolverDnZgesvdj\0", "cuSOLVER")?,
+                sgesvdj_batched_buffer_size: load_symbol(
+                    lib,
+                    b"cusolverDnSgesvdjBatched_bufferSize\0",
+                    "cuSOLVER",
+                )?,
+                dgesvdj_batched_buffer_size: load_symbol(
+                    lib,
+                    b"cusolverDnDgesvdjBatched_bufferSize\0",
+                    "cuSOLVER",
+                )?,
+                cgesvdj_batched_buffer_size: load_symbol(
+                    lib,
+                    b"cusolverDnCgesvdjBatched_bufferSize\0",
+                    "cuSOLVER",
+                )?,
+                zgesvdj_batched_buffer_size: load_symbol(
+                    lib,
+                    b"cusolverDnZgesvdjBatched_bufferSize\0",
+                    "cuSOLVER",
+                )?,
+                sgesvdj_batched: load_symbol(lib, b"cusolverDnSgesvdjBatched\0", "cuSOLVER")?,
+                dgesvdj_batched: load_symbol(lib, b"cusolverDnDgesvdjBatched\0", "cuSOLVER")?,
+                cgesvdj_batched: load_symbol(lib, b"cusolverDnCgesvdjBatched\0", "cuSOLVER")?,
+                zgesvdj_batched: load_symbol(lib, b"cusolverDnZgesvdjBatched\0", "cuSOLVER")?,
                 ssyevd_buffer_size: load_symbol(lib, b"cusolverDnSsyevd_bufferSize\0", "cuSOLVER")?,
                 dsyevd_buffer_size: load_symbol(lib, b"cusolverDnDsyevd_bufferSize\0", "cuSOLVER")?,
                 cheevd_buffer_size: load_symbol(lib, b"cusolverDnCheevd_bufferSize\0", "cuSOLVER")?,
@@ -3115,6 +3285,235 @@ impl CusolverDnHandle {
                 ),
             };
             self.lib.check_status(status, op, "cusolverDn*gesvdj")
+        }
+    }
+
+    /// Query the batched Jacobi SVD workspace length in elements of `dtype`.
+    ///
+    /// cuSOLVER requires `m <= 32`, `n <= 32` and `batch_size >= 1`. Packed
+    /// column-major batches use element strides `lda * n` for A, `min(m, n)`
+    /// for real singular values, `ldu * m` for U and `ldv * n` for V.
+    /// Vector mode returns full U and V (no `econ`), with V stored in its
+    /// original orientation for reconstruction as `A = U Σ Vᴴ`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ProviderStatus`] if cuSOLVER rejects the dimensions,
+    /// leading dimensions, pointers or Jacobi parameters, or the query fails.
+    #[allow(clippy::too_many_arguments)]
+    pub fn gesvdj_batched_buffer_size(
+        &self,
+        dtype: CudaDataType,
+        jobz: CusolverEigMode,
+        m: i32,
+        n: i32,
+        a: *const c_void,
+        lda: i32,
+        s: *const c_void,
+        u: *const c_void,
+        ldu: i32,
+        v: *const c_void,
+        ldv: i32,
+        params: &GesvdjInfo<'_>,
+        batch_size: i32,
+        op: &'static str,
+    ) -> Result<i32> {
+        let mut lwork = 0;
+        // SAFETY: the query only writes the local lwork and reads no device data.
+        let status = unsafe {
+            match dtype {
+                CudaDataType::F32 => (self.lib.vtable.sgesvdj_batched_buffer_size)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    &mut lwork,
+                    params.raw(),
+                    batch_size,
+                ),
+                CudaDataType::F64 => (self.lib.vtable.dgesvdj_batched_buffer_size)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    &mut lwork,
+                    params.raw(),
+                    batch_size,
+                ),
+                CudaDataType::Complex32 => (self.lib.vtable.cgesvdj_batched_buffer_size)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    &mut lwork,
+                    params.raw(),
+                    batch_size,
+                ),
+                CudaDataType::Complex64 => (self.lib.vtable.zgesvdj_batched_buffer_size)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    &mut lwork,
+                    params.raw(),
+                    batch_size,
+                ),
+            }
+        };
+        self.lib
+            .check_status(status, op, "cusolverDn*gesvdjBatched_bufferSize")?;
+        Ok(lwork)
+    }
+
+    /// Compute Jacobi SVDs of a packed column-major batch, overwriting A.
+    ///
+    /// cuSOLVER requires `m <= 32`, `n <= 32` and `batch_size >= 1`. The
+    /// element strides are `lda * n` for A and `min(m, n)` for real singular
+    /// values. [`CusolverEigMode::Vector`] produces full U (m × m) and V (n × n)
+    /// with strides `ldu * m` and `ldv * n`. There is no `econ` option.
+    /// The output holds V. Apply its conjugate transpose in `A = U Σ Vᴴ`.
+    ///
+    /// # Safety
+    ///
+    /// Provide disjoint device buffers valid until completion for the whole
+    /// batch with `lda >= m`, `ldu >= m`, and `ldv >= n`. A, U, V and workspace
+    /// use `dtype`. In [`CusolverEigMode::NoVector`] mode U and V are unused.
+    /// S uses the real component type. Provide `batch_size` device
+    /// integers for `info` and `lwork` workspace elements as returned by
+    /// [`Self::gesvdj_batched_buffer_size`] with the same arguments and `params`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ProviderStatus`] if cuSOLVER rejects an argument or
+    /// fails to launch the SVD. After synchronization, check each `info`
+    /// entry for convergence even when the call succeeds.
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn gesvdj_batched(
+        &self,
+        dtype: CudaDataType,
+        jobz: CusolverEigMode,
+        m: i32,
+        n: i32,
+        a: *mut c_void,
+        lda: i32,
+        s: *mut c_void,
+        u: *mut c_void,
+        ldu: i32,
+        v: *mut c_void,
+        ldv: i32,
+        workspace: *mut c_void,
+        lwork: i32,
+        info: *mut i32,
+        params: &GesvdjInfo<'_>,
+        batch_size: i32,
+        op: &'static str,
+    ) -> Result<()> {
+        // SAFETY: the caller guarantees device buffer extents, types and lifetimes.
+        unsafe {
+            let status = match dtype {
+                CudaDataType::F32 => (self.lib.vtable.sgesvdj_batched)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    workspace.cast(),
+                    lwork,
+                    info,
+                    params.raw(),
+                    batch_size,
+                ),
+                CudaDataType::F64 => (self.lib.vtable.dgesvdj_batched)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    workspace.cast(),
+                    lwork,
+                    info,
+                    params.raw(),
+                    batch_size,
+                ),
+                CudaDataType::Complex32 => (self.lib.vtable.cgesvdj_batched)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    workspace.cast(),
+                    lwork,
+                    info,
+                    params.raw(),
+                    batch_size,
+                ),
+                CudaDataType::Complex64 => (self.lib.vtable.zgesvdj_batched)(
+                    self.raw,
+                    jobz,
+                    m,
+                    n,
+                    a.cast(),
+                    lda,
+                    s.cast(),
+                    u.cast(),
+                    ldu,
+                    v.cast(),
+                    ldv,
+                    workspace.cast(),
+                    lwork,
+                    info,
+                    params.raw(),
+                    batch_size,
+                ),
+            };
+            self.lib
+                .check_status(status, op, "cusolverDn*gesvdjBatched")
         }
     }
 
