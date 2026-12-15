@@ -66,7 +66,7 @@ pub fn <family>_into(<inputs>, <outputs as caller-owned mut>, workspace: &mut [M
   output) holding exactly `item_len * batch` elements, compact column-major in batch order. The
   kernel initialises every element; an item that writes fewer than its `item_len` is a detected
   `Error::Inconsistent` rather than uninitialised memory handed back.
-* `svd_into_init`, `qr_into_init` and `eigh_into_init` take the same outputs as initialised
+* `svd_into_init`, `qr_into_init`, `qr_positive_into_init` and `eigh_into_init` take the same outputs as initialised
   `&mut [T]` for a caller that writes into existing storage without `unsafe`. They share one body
   with the matching `*_into` entry (generic over the output slot type), so lengths, checks, error
   order and kernels are the same code; contents on entry are never read and every element is
@@ -111,7 +111,7 @@ The per-lane live scratch that moved into the borrowed region, family by family:
 | lu (factor) | `Mat` work matrix, two `usize` permutations, faer `MemStack` |
 | lu (solve) | the factor scratch, plus the solve `MemStack` |
 | full_piv_lu | `Mat` work matrix, four `usize` permutations, faer `MemStack` (factor and solve; the truncated factor uses the same scratch) |
-| qr / rank_revealing_qr | `Mat` work, `Mat` block coefficients, permutation vectors, factor/apply `MemStack`s |
+| qr / qr_positive / rank_revealing_qr | `Mat` work, `Mat` block coefficients, permutation vectors, factor/apply `MemStack`s (`qr_positive` uses the same scratch) |
 | householder compact / apply | `Mat` compact-WY factor, apply `MemStack` |
 | eigh | `Diag` values, faer `MemStack` |
 | eig | real: `Mat`, two `Diag`, `MemStack`; complex: `Mat`, `Diag`, `MemStack` |

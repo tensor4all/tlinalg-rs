@@ -482,6 +482,40 @@ macro_rules! parity_suite {
             }
 
             #[test]
+            fn qr_positive() {
+                for (m, n) in [(4, 4), (5, 3), (3, 5)] {
+                    let k = m.min(n);
+                    for (dims, layout) in configs() {
+                        let a = input(m, n, &dims, layout, |i| matrix::<T>(m, n, i));
+                        let (mut fq, mut fr) = (Vec::new(), Vec::new());
+                        tlinalg::qr::qr_positive(tlinalg::Op::Qr, a.view(), &mut fq, &mut fr, &mut seq()).unwrap();
+                        let (mut bq, mut br) = (Vec::new(), Vec::new());
+                        tlinalg_blas::qr::qr(tlinalg_blas::Op::Qr, a.view(), &mut bq, &mut br, &mut Ws).unwrap();
+                        let what = format!("qr_positive {m}x{n} {dims:?} {layout:?}");
+                        for index in 0..a.count() {
+                            let want = widen(&a.item(index));
+                            let fq_i = widen(item(&fq, m * k, index));
+                            let fr_i = widen(item(&fr, k * n, index));
+                            assert_close(&matmul(&fq_i, &fr_i, m, k, n), &want, TOL, &format!("{what} faer: Q R"));
+                            for j in 0..k {
+                                let d = fr_i[j + j * k];
+                                assert_eq!(d.im, 0.0, "{what} item {index}: R[{j},{j}] imaginary");
+                                assert!(d.re >= 0.0 && !d.re.is_sign_negative(), "{what} item {index}: R[{j},{j}] negative");
+                            }
+                            let bq_i = widen(item(&bq, m * k, index));
+                            let br_i = widen(item(&br, k * n, index));
+                            let d = diag_phases(&br_i, k);
+                            let dconj: Vec<Complex64> = d.iter().map(|z| z.conj()).collect();
+                            let bq_pos = scale_cols(&bq_i, &d, m, k);
+                            let br_pos = scale_rows(&br_i, &dconj, k, n);
+                            assert_close(&fq_i, &bq_pos, TOL, &format!("{what} item {index}: Q"));
+                            assert_close(&fr_i, &br_pos, TOL, &format!("{what} item {index}: R"));
+                        }
+                    }
+                }
+            }
+
+            #[test]
             fn rank_revealing_qr() {
                 for (m, n) in [(4, 4), (5, 3), (3, 5)] {
                     let k = m.min(n);
