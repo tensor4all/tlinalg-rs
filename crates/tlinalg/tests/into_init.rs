@@ -8,7 +8,9 @@ use num_complex::{Complex32, Complex64};
 use strided_view::RawStridedRef;
 use tcontract_exec::Exec;
 use tlinalg::eigh::{eigh, eigh_into, eigh_into_init, eigh_workspace};
-use tlinalg::qr::{qr, qr_into, qr_into_init, qr_workspace};
+use tlinalg::qr::{
+    qr, qr_into, qr_into_init, qr_positive, qr_positive_into, qr_positive_into_init, qr_workspace,
+};
 use tlinalg::svd::{svd, svd_into, svd_into_init, svd_workspace};
 use tlinalg::{Error, FaerScalar, Op};
 
@@ -135,6 +137,21 @@ where
             assert_bitwise(&q2, q);
             assert_bitwise(&r2, r);
 
+            let (qp, rp) = (&mut Vec::new(), &mut Vec::new());
+            qr_positive(Op::Qr, input, qp, rp, &mut Exec::serial()).unwrap();
+            let (mut qp2, mut rp2) = (vec![sentinel; qp.len()], vec![sentinel; rp.len()]);
+            qr_positive_into_init(
+                Op::Qr,
+                input,
+                &mut qp2,
+                &mut rp2,
+                &mut ws,
+                &mut Exec::serial(),
+            )
+            .unwrap();
+            assert_bitwise(&qp2, qp);
+            assert_bitwise(&rp2, rp);
+
             for full in [false, true] {
                 let (u, s, vt) = (&mut Vec::new(), &mut Vec::new(), &mut Vec::new());
                 svd(Op::Svd, input, full, u, s, vt, &mut Exec::serial()).unwrap();
@@ -208,6 +225,39 @@ struct Pair {
     into: Result<(), Error>,
     init: Result<(), Error>,
     untouched: bool,
+}
+
+/// A positive-gauge QR call with output lengths `lens`, `ws` workspace bytes and input `dims`.
+fn qr_positive_pair(dims: &[usize], lens: [usize; 2], ws: usize) -> Pair {
+    let a = vec![1.0_f64; dims.iter().product()];
+    let strides: Vec<isize> = (0..dims.len())
+        .map(|k| dims[..k].iter().product::<usize>() as isize)
+        .collect();
+    let input = RawStridedRef::new(&a, dims, &strides, 0).unwrap();
+    let (mut q, mut r) = (uninit::<f64>(lens[0]), uninit::<f64>(lens[1]));
+    let into = qr_positive_into(
+        Op::Qr,
+        input,
+        &mut q,
+        &mut r,
+        &mut workspace(ws),
+        &mut Exec::serial(),
+    );
+    let (mut q, mut r) = (vec![f64::NAN; lens[0]], vec![f64::NAN; lens[1]]);
+    let init = qr_positive_into_init(
+        Op::Qr,
+        input,
+        &mut q,
+        &mut r,
+        &mut workspace(ws),
+        &mut Exec::serial(),
+    );
+    let untouched = q.iter().chain(&r).all(|x| x.is_nan());
+    Pair {
+        into,
+        init,
+        untouched,
+    }
 }
 
 /// A QR call with output lengths `lens`, `ws` workspace bytes and input `dims`.
@@ -341,6 +391,18 @@ fn qr_refusals_match_into_and_write_nothing() {
     assert_same_refusal(qr_pair(&[4, 3, 2], [23, 18], need), invalid);
     assert_same_refusal(qr_pair(&[4, 3, 2], [24, 18], need - 1), short_workspace);
     assert_same_refusal(qr_pair(&[4, 3, 2], [1, 1], need - 1), short_workspace);
+
+    assert_same_refusal(qr_positive_pair(&[4], [4, 1], need), invalid);
+    assert_same_refusal(qr_positive_pair(&[4, 3, 2], [24, 17], need), invalid);
+    assert_same_refusal(qr_positive_pair(&[4, 3, 2], [23, 18], need), invalid);
+    assert_same_refusal(
+        qr_positive_pair(&[4, 3, 2], [24, 18], need - 1),
+        short_workspace,
+    );
+    assert_same_refusal(
+        qr_positive_pair(&[4, 3, 2], [1, 1], need - 1),
+        short_workspace,
+    );
 }
 
 /// Purpose: SVD refusals, including the short destination and the order of the workspace and

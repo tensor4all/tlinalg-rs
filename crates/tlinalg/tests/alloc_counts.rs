@@ -41,7 +41,7 @@ fn batch_of(n: usize, batch: usize) -> Vec<f64> {
 }
 
 /// Steady-state allocations per call of each family, one sequential lane, `n = 6`.
-fn family_counts(batch: usize) -> [(&'static str, usize); 11] {
+fn family_counts(batch: usize) -> [(&'static str, usize); 12] {
     let n = 6;
     let a = batch_of(n, batch);
     let (dims, strides) = ([n, n, batch], [1, n as isize, (n * n) as isize]);
@@ -57,6 +57,8 @@ fn family_counts(batch: usize) -> [(&'static str, usize); 11] {
         tlinalg::cholesky::cholesky(Op::Cholesky, view, &mut v1, seq).unwrap();
     });
     let qr = steady(|| tlinalg::qr::qr(Op::Qr, view, &mut v1, &mut v2, seq).unwrap());
+    let qr_positive =
+        steady(|| tlinalg::qr::qr_positive(Op::Qr, view, &mut v1, &mut v2, seq).unwrap());
     let eigh = steady(|| {
         tlinalg::eigh::eigh(Op::Eigh, view, &mut v1, &mut v2, seq).unwrap();
     });
@@ -120,6 +122,7 @@ fn family_counts(batch: usize) -> [(&'static str, usize); 11] {
         ("solve", solve),
         ("full_piv_lu_solve", full_piv_lu_solve),
         ("qr", qr),
+        ("qr_positive", qr_positive),
         ("eigh", eigh),
         ("svd", svd),
         ("packed_lu factor", packed_lu),
@@ -198,6 +201,7 @@ fn per_call_allocations_do_not_grow_with_the_batch() {
         ("solve", 1),
         ("full_piv_lu_solve", 1),
         ("qr", 1),
+        ("qr_positive", 1),
         ("eigh", 1),
         ("svd", 1),
         ("packed_lu factor", 1),
@@ -389,6 +393,65 @@ macro_rules! dtype_battery {
                     qr::qr(Op::Qr, view, &mut wq, &mut wr, seq).unwrap();
                     assert_eq!(unsafe { bytes_uninit(&q) }, bytes_of(&wq), "qr wrapper Q");
                     assert_eq!(unsafe { bytes_uninit(&r) }, bytes_of(&wr), "qr wrapper R");
+                }
+            }
+            // qr_positive
+            {
+                let ws = qr::qr_workspace::<$t>(n, n, batch, seq).unwrap();
+                let mut workspace = scratch(ws);
+                let mut q = vec![MaybeUninit::<$t>::uninit(); square * batch];
+                let mut r = vec![MaybeUninit::<$t>::uninit(); square * batch];
+                zero_gate!("qr_positive", {
+                    qr::qr_positive_into(
+                        Op::Qr,
+                        view,
+                        &mut q,
+                        &mut r,
+                        &mut workspace[offset..offset + ws],
+                        seq,
+                    )
+                    .unwrap()
+                });
+                out.push(("qr_positive.q", unsafe { bytes_uninit(&q) }));
+                out.push(("qr_positive.r", unsafe { bytes_uninit(&r) }));
+                let (mut iq, mut ir) = (
+                    vec![value(f64::NAN); q.len()],
+                    vec![value(f64::NAN); r.len()],
+                );
+                zero_gate!("qr_positive_into_init", {
+                    qr::qr_positive_into_init(
+                        Op::Qr,
+                        view,
+                        &mut iq,
+                        &mut ir,
+                        &mut workspace[offset..offset + ws],
+                        seq,
+                    )
+                    .unwrap()
+                });
+                assert_eq!(
+                    bytes_of(&iq),
+                    unsafe { bytes_uninit(&q) },
+                    "qr_positive_into_init Q"
+                );
+                assert_eq!(
+                    bytes_of(&ir),
+                    unsafe { bytes_uninit(&r) },
+                    "qr_positive_into_init R"
+                );
+                if compare_wrapper {
+                    let (mut wq, mut wr) = (Vec::new(), Vec::new());
+                    qr::qr_positive(Op::Qr, view, &mut wq, &mut wr, seq).unwrap();
+                    assert_eq!(
+                        unsafe { bytes_uninit(&q) },
+                        bytes_of(&wq),
+                        "qr_positive wrapper Q"
+                    );
+                    assert_eq!(
+                        unsafe { bytes_uninit(&r) },
+                        bytes_of(&wr),
+                        "qr_positive wrapper R"
+                    );
                 }
             }
             // rank_revealing_qr

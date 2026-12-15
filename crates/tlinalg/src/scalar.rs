@@ -76,6 +76,18 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// in `f64` for the complex ones. This is the measure the pivot and rank tests were written
     /// against, so it is computed exactly as they computed it.
     fn entity_magnitude(entity: Self::Entity) -> f64;
+
+    /// Multiply two faer entities.
+    fn entity_mul(lhs: Self::Entity, rhs: Self::Entity) -> Self::Entity;
+
+    /// Positive-diagonal gauge factors for one diagonal entry `diag = R_jj`:
+    /// `(phase, conj_phase, positive_diag)` such that `|phase| = 1`, `conj_phase = conj(phase)`,
+    /// and `positive_diag = conj_phase * diag` is real and non-negative (`+0.0` for zero).
+    ///
+    /// Zero diagonal entries receive phase `1` (no change), matching MatrixAlgebraKit's
+    /// `positive = true` convention. Non-finite complex entries also keep phase `1` so NaN/Inf
+    /// propagates rather than corrupting finite entries.
+    fn positive_gauge(diag: Self::Entity) -> (Self::Entity, Self::Entity, Self::Entity);
 }
 
 /// The general-eigendecomposition kernels for one scalar, crate-internal despite being `pub` in
@@ -171,6 +183,24 @@ macro_rules! impl_real_scalar {
             fn entity_magnitude(entity: Self::Entity) -> f64 {
                 entity.abs() as f64
             }
+
+            #[inline]
+            fn entity_mul(lhs: Self::Entity, rhs: Self::Entity) -> Self::Entity {
+                lhs * rhs
+            }
+
+            #[inline]
+            fn positive_gauge(diag: Self::Entity) -> (Self::Entity, Self::Entity, Self::Entity) {
+                if diag == 0.0 {
+                    // Matches both `+0.0` and `-0.0`; canonicalises diagonal to `+0.0`.
+                    (1.0, 1.0, 0.0)
+                } else if diag < 0.0 {
+                    (-1.0, -1.0, -diag)
+                } else {
+                    // `diag > 0.0` (including `+inf`) or `NaN`: phase `1`, leave unchanged.
+                    (1.0, 1.0, diag)
+                }
+            }
         }
     };
 }
@@ -244,6 +274,47 @@ macro_rules! impl_complex_scalar {
 
             fn entity_magnitude(entity: Self::Entity) -> f64 {
                 (entity.re as f64).hypot(entity.im as f64)
+            }
+
+            #[inline]
+            fn entity_mul(lhs: Self::Entity, rhs: Self::Entity) -> Self::Entity {
+                lhs * rhs
+            }
+
+            #[inline]
+            fn positive_gauge(diag: Self::Entity) -> (Self::Entity, Self::Entity, Self::Entity) {
+                let (re, im) = (diag.re, diag.im);
+                if im == 0.0 {
+                    if re == 0.0 {
+                        let one = <$entity>::new(1.0, 0.0);
+                        let zero = <$entity>::new(0.0, 0.0);
+                        return (one, one, zero);
+                    }
+                    if re < 0.0 {
+                        let neg_one = <$entity>::new(-1.0, 0.0);
+                        return (neg_one, neg_one, <$entity>::new(-re, 0.0));
+                    }
+                    let one = <$entity>::new(1.0, 0.0);
+                    return (one, one, <$entity>::new(re, 0.0));
+                }
+                if !re.is_finite() || !im.is_finite() {
+                    let one = <$entity>::new(1.0, 0.0);
+                    return (one, one, diag);
+                }
+                let mag = re.hypot(im);
+                let (c, s) = if mag.is_finite() {
+                    (if re == 0.0 { 0.0 } else { re / mag }, im / mag)
+                } else {
+                    // Both components are finite, so scaling by 0.5 avoids `hypot` overflow.
+                    let (s_re, s_im) = (re * 0.5, im * 0.5);
+                    let s_mag = s_re.hypot(s_im);
+                    (if re == 0.0 { 0.0 } else { s_re / s_mag }, s_im / s_mag)
+                };
+                (
+                    <$entity>::new(c, s),
+                    <$entity>::new(c, -s),
+                    <$entity>::new(mag, 0.0),
+                )
             }
         }
     };

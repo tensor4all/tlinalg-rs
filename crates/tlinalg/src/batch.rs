@@ -477,6 +477,31 @@ impl<U> Sink<'_, U> {
         }
     }
 
+    /// Write the next `len` elements with `U::default()` and return them, now initialised.
+    /// Panics (safely) past the chunk end.
+    pub(crate) fn fill_zeroed(&mut self, len: usize) -> &mut [U]
+    where
+        U: Default + Copy,
+    {
+        let start = self.pos;
+        self.pos += len;
+        match &mut self.buf {
+            Chunk::Uninit(buf) => {
+                let region = &mut buf[start..start + len];
+                region.fill(MaybeUninit::new(U::default()));
+                // SAFETY: every element of `region` was written just above with `U::default()`,
+                // `MaybeUninit<U>` has the layout of `U`, and the returned borrow keeps `self`
+                // exclusively borrowed while it lives.
+                unsafe { &mut *(region as *mut [MaybeUninit<U>] as *mut [U]) }
+            }
+            Chunk::Init(buf) => {
+                let region = &mut buf[start..start + len];
+                region.fill(U::default());
+                region
+            }
+        }
+    }
+
     fn is_full(&self) -> bool {
         let len = match &self.buf {
             Chunk::Uninit(buf) => buf.len(),
