@@ -1596,6 +1596,7 @@ dependencies = [
 name = "tlinalg-bench"
 version = "0.4.3"
 dependencies = [
+ "colmat",
  "criterion",
  "num-complex",
  "strided-view",

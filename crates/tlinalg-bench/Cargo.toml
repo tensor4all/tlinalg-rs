@@ -22,6 +22,7 @@ link-openblas-static = ["tlinalg-blas/link-openblas-static"]
 link-mkl = ["tlinalg-blas/link-mkl"]
 
 [dependencies]
+faer = { workspace = true }
 tlinalg = { workspace = true }
 tlinalg-blas = { workspace = true }
 tlinalg-testkit = { workspace = true }
