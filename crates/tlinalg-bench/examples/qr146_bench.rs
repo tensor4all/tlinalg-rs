@@ -33,9 +33,11 @@ fn case<T: FaerScalar + TestScalar>(dtype: &str, threads: usize, n: usize, aspec
     let a = matrix::<T>(m, n, 146);
     let mut data = a.clone();
     let mut coeff = Vec::new();
-    let mut exec = if threads == 1 { Exec::serial() } else { env.par() };
-    let mut compact = |data: &mut [T], coeff: &mut Vec<T>| {
+    let compact = |data: &mut [T], coeff: &mut Vec<T>| {
+        let mut exec = if threads == 1 { Exec::serial() } else { env.par() };
+        let start = Instant::now();
         compact_factor(Op::HouseholderQr, m, n, 1, data, coeff, &mut exec).unwrap();
+        start.elapsed().as_secs_f64() * 1000.0
     };
     compact(&mut data, &mut coeff);
     let mut out = data.clone();
@@ -44,20 +46,19 @@ fn case<T: FaerScalar + TestScalar>(dtype: &str, threads: usize, n: usize, aspec
     apply_reflectors(Op::HouseholderQrQColumns, shape, 1, &data, &coeff, &mut out, false, &mut Exec::serial()).unwrap();
     let compact_err = residual(&out, &a);
 
-    let mut col_exec = env.par();
-    let mut token = col_exec.token();
     let b = recommended_block_size_with_degree::<T::Entity>(m, n, threads);
     let params = Default::default();
     let mut workspace = MemBuffer::new(qr_in_place_scratch::<T::Entity>(m,n,b,ParShape::Seq,params));
     let mut col_coeff = Mat::<T::Entity>::zeros(b,n);
     let mut col = |data: &mut [T], col_coeff: &mut Mat<T::Entity>| {
+        let mut exec = if threads == 1 { Exec::serial() } else { env.par() };
         let mut run = |par: Par<'_>| {
             assert_eq!(par.degree(), threads);
             let start = Instant::now();
             qr_in_place(MatMut::from_column_major_slice_mut(T::entity_slice_mut(data),m,n),col_coeff.as_mut(),par,MemStack::new(&mut workspace),params);
             start.elapsed().as_secs_f64() * 1000.0
         };
-        if threads == 1 { run(Par::Seq) } else { token.team(|team| run(Par::Team(team))).unwrap() }
+        if threads == 1 { run(Par::Seq) } else { exec.token().team(|team| run(Par::Team(team))).unwrap() }
     };
     data.copy_from_slice(&a);
     col(&mut data, &mut col_coeff);
@@ -65,11 +66,7 @@ fn case<T: FaerScalar + TestScalar>(dtype: &str, threads: usize, n: usize, aspec
         let mut scratch = MemBuffer::new(reconstruct_scratch::<T::Entity>(m,n,b,ParShape::Seq));
         reconstruct(MatMut::from_column_major_slice_mut(T::entity_slice_mut(&mut out),m,n),packed,col_coeff.as_ref(),packed.subrows(0,n),Par::Seq,MemStack::new(&mut scratch));
         let col_err = residual(&out, &a);
-    let c = samples(&a, |x| {
-        let start = Instant::now();
-        compact(x, &mut coeff);
-        start.elapsed().as_secs_f64() * 1000.0
-    });
+    let c = samples(&a, |x| compact(x, &mut coeff));
     let q = samples(&a, |x| col(x, &mut col_coeff));
     println!("{dtype} {threads} {n} {aspect} {compact_err:e} {col_err:e} {c:?} {q:?}");
 }
