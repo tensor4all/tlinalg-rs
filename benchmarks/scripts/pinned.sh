@@ -16,6 +16,7 @@
 # so the guard log of a run records the policy that was actually in force
 # rather than the one the manifest assumes.
 set -euo pipefail
+# boundary-protocol: b1
 cpus=$1; shift
 [[ ${1:-} == -- ]] && shift
 here=$(cd "$(dirname "$0")" && pwd)
@@ -23,10 +24,37 @@ seconds=${PINNED_IDLE_SECONDS:-3}
 max_busy=${PINNED_MAX_BUSY:-0.05}
 retries=${PINNED_RETRIES:-3}
 wait=${PINNED_WAIT:-30}
+boundary_fd=
+if [[ -n ${PINNED_BOUNDARY_FD:-} ]]; then
+    exec {boundary_fd}<&"${PINNED_BOUNDARY_FD}"
+fi
+marker() {
+    [[ -n $boundary_fd ]] || return 0
+    printf '%s\n' "$1" >&"$boundary_fd"
+    local ack
+    if ! IFS= read -r ack <&"$boundary_fd" || [[ $ack != ok ]]; then
+        echo "pinned.sh: boundary protocol failed after '$1'" >&2
+        exit 1
+    fi
+}
 check() { python3 "$here/idle_cpus.py" check "$cpus" --seconds "$seconds" --max-busy "$max_busy" 2>/dev/null; }
 if [[ $(uname -s) != Linux ]] || [[ ! -r /proc/stat ]] || ! command -v taskset >/dev/null; then
     echo "pinned.sh: CPU pinning unavailable on this host (Linux only); running unpinned" >&2
-    exec "$@"
+    if [[ -z $boundary_fd ]]; then
+        exec "$@"
+    fi
+    marker start
+    set +e
+    "$@"
+    rc=$?
+    set -e
+    marker stop
+    if (( rc == 0 )); then
+        marker accept
+    else
+        marker discard
+    fi
+    exit "$rc"
 fi
 echo "pinned.sh: cpus=$cpus idle_window=${seconds}s max_busy=$max_busy retries=$retries" >&2
 tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
@@ -35,12 +63,23 @@ for attempt in $(seq 1 "$retries"); do
         echo "pinned.sh: cpus $cpus busy before run (attempt $attempt); waiting" >&2
         sleep "$wait"; continue
     fi
+    marker start
+    set +e
     taskset -c "$cpus" "$@" > "$tmp"
+    rc=$?
+    set -e
+    marker stop
+    if (( rc != 0 )); then
+        marker discard
+        exit "$rc"
+    fi
     if check; then
+        marker accept
         cat "$tmp"
         echo "pinned.sh: cpus $cpus idle before and after (attempt $attempt)" >&2
         exit 0
     fi
+    marker discard
     echo "pinned.sh: cpus $cpus busy after run (attempt $attempt); discarding it" >&2
 done
 echo "pinned.sh: no valid run on cpus $cpus" >&2
