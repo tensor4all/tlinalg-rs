@@ -24,20 +24,25 @@ seconds=${PINNED_IDLE_SECONDS:-3}
 max_busy=${PINNED_MAX_BUSY:-0.05}
 retries=${PINNED_RETRIES:-3}
 wait=${PINNED_WAIT:-30}
-boundary_fd=
-if [[ -n ${PINNED_BOUNDARY_FD:-} ]]; then
-    exec {boundary_fd}<&"${PINNED_BOUNDARY_FD}"
-fi
+boundary_fd=${PINNED_BOUNDARY_FD:-}
+run_child() {
+    if [[ -n $boundary_fd ]]; then
+        "$@" {boundary_fd}<&-
+    else
+        "$@"
+    fi
+}
 marker() {
     [[ -n $boundary_fd ]] || return 0
-    printf '%s\n' "$1" >&"$boundary_fd"
     local ack
-    if ! IFS= read -r ack <&"$boundary_fd" || [[ $ack != ok ]]; then
+    if ! (trap '' PIPE; printf '%s\n' "$1" >&"$boundary_fd") 2>/dev/null \
+        || ! IFS= read -r -t 5 ack <&"$boundary_fd" \
+        || [[ $ack != ok ]]; then
         echo "pinned.sh: boundary protocol failed after '$1'" >&2
         exit 1
     fi
 }
-check() { python3 "$here/idle_cpus.py" check "$cpus" --seconds "$seconds" --max-busy "$max_busy" 2>/dev/null; }
+check() { run_child python3 "$here/idle_cpus.py" check "$cpus" --seconds "$seconds" --max-busy "$max_busy" 2>/dev/null; }
 if [[ $(uname -s) != Linux ]] || [[ ! -r /proc/stat ]] || ! command -v taskset >/dev/null; then
     echo "pinned.sh: CPU pinning unavailable on this host (Linux only); running unpinned" >&2
     if [[ -z $boundary_fd ]]; then
@@ -45,7 +50,7 @@ if [[ $(uname -s) != Linux ]] || [[ ! -r /proc/stat ]] || ! command -v taskset >
     fi
     marker start
     set +e
-    "$@"
+    run_child "$@"
     rc=$?
     set -e
     marker stop
@@ -61,11 +66,11 @@ tmp=$(mktemp); trap 'rm -f "$tmp"' EXIT
 for attempt in $(seq 1 "$retries"); do
     if ! check; then
         echo "pinned.sh: cpus $cpus busy before run (attempt $attempt); waiting" >&2
-        sleep "$wait"; continue
+        run_child sleep "$wait"; continue
     fi
     marker start
     set +e
-    taskset -c "$cpus" "$@" > "$tmp"
+    run_child taskset -c "$cpus" "$@" > "$tmp"
     rc=$?
     set -e
     marker stop
