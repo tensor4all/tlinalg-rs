@@ -40,7 +40,7 @@ strided-view = { version = "0.18.0" }
 # The placement token (formerly `strided-exec`): `threadteam::Exec` / `Pool`.
 # 0.6 is the release colmat 0.36 and tcontract-exec 0.17.0 take; one version in the graph or the
 # `Par`/`Exec` types the three crates exchange are distinct types.
-threadteam = { version = "0.6.0" }
+threadteam = { version = "0.7.3" }
 # The `Exec` bundle every entry point takes (a threadteam token, workspace, batch policy) and the
 # batch-lane vocabulary. One source with the git-only `tcontract-capi` below, so the forwarded
 # `Exec` is the same type the C API takes.

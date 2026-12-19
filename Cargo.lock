@@ -207,7 +207,7 @@ dependencies = [
  "reborrow",
  "t4a-gemm",
  "t4a-private-gemm-x86",
- "threadteam",
+ "threadteam 0.6.1",
 ]
 
 [[package]]
@@ -1197,7 +1197,7 @@ dependencies = [
  "num-traits",
  "strided-perm",
  "strided-view",
- "threadteam",
+ "threadteam 0.6.1",
  "tinyvec",
 ]
 
@@ -1209,7 +1209,7 @@ checksum = "00dd4a77043965b9fb55acf9b57d9b6e31774a07829c3ab13942a16e42fddf45"
 dependencies = [
  "strided-view",
  "thiserror 1.0.69",
- "threadteam",
+ "threadteam 0.6.1",
  "tinyvec",
 ]
 
@@ -1464,7 +1464,7 @@ dependencies = [
  "tcontract-exec",
  "tcontract-kernel",
  "thiserror 1.0.69",
- "threadteam",
+ "threadteam 0.6.1",
  "tinyvec",
 ]
 
@@ -1478,7 +1478,7 @@ dependencies = [
  "tcontract",
  "tcontract-exec",
  "tcontract-kernel",
- "threadteam",
+ "threadteam 0.6.1",
 ]
 
 [[package]]
@@ -1490,7 +1490,7 @@ dependencies = [
  "colmat",
  "t4a-cost",
  "thiserror 1.0.69",
- "threadteam",
+ "threadteam 0.6.1",
 ]
 
 [[package]]
@@ -1564,6 +1564,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "threadteam"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ef94b328193fa25408a92f22eb681633f2a5e846abcd601f99ac3117984f4f4"
+dependencies = [
+ "libc",
+ "loom",
+ "rayon",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "tinytemplate"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1588,7 +1600,7 @@ dependencies = [
  "strided-view",
  "tcontract-exec",
  "thiserror 2.0.21",
- "threadteam",
+ "threadteam 0.7.3",
  "tlinalg-testkit",
 ]
 
@@ -1600,7 +1612,7 @@ dependencies = [
  "num-complex",
  "strided-view",
  "tcontract-exec",
- "threadteam",
+ "threadteam 0.7.3",
  "tlinalg",
  "tlinalg-blas",
  "tlinalg-testkit",
@@ -1649,7 +1661,7 @@ dependencies = [
  "num-complex",
  "strided-view",
  "tcontract-exec",
- "threadteam",
+ "threadteam 0.7.3",
  "tlinalg",
  "tlinalg-blas",
  "tlinalg-testkit",
