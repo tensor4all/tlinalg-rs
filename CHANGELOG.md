@@ -20,6 +20,17 @@ tenferro-linalg, with their own `Error` (`Load`, `RuntimeState`, `ProviderStatus
 tensor error. No tensor types, no vendor selection, no `rocm` yet. The moved call logic is
 unchanged.
 
+## tlinalg 0.17.0
+
+Dependency move only; no source or behaviour change, no tolerance moved. **Breaking** for a caller
+that names `colmat` (the `faer` dependency key), `strided_view` or `tcontract_exec` types:
+`colmat` 0.36.0 → 0.37.0, `strided-view` 0.18.0 → 0.19.0 (`strided-basic` and `strided-perm`
+follow to 0.19.0), `threadteam` 0.6.1 → 0.7.4, and `tcontract-exec` 0.17.0 → 0.18.0
+(`tcontract` 0.22.0 → 0.23.0, `tcontract-kernel` 0.18.0 → 0.18.1). The workspace's `[patch]` pins
+follow the published releases, and the unpublished `tcontract-capi` git revision is the commit
+tagged `v0.23.0` (`c773b3c0`). `tlinalg-blas` moves 0.8.0 → 0.9.0 for the same public
+`RawStridedRef` reason. `tlinalg-gpu` stays 0.1.1: it links no Rust dependency of this move.
+
 ## tlinalg 0.16.0
 
 Dependency move only; no source or behaviour change, no tolerance moved. **Breaking** for a caller

@@ -20,8 +20,8 @@ repository = "https://github.com/tensor4all/tlinalg-rs"
 publish = false
 
 [workspace.dependencies]
-tlinalg = { version = "0.16.0", path = "crates/tlinalg" }
-tlinalg-blas = { version = "0.8.0", path = "crates/tlinalg-blas" }
+tlinalg = { version = "0.17.0", path = "crates/tlinalg" }
+tlinalg-blas = { version = "0.9.0", path = "crates/tlinalg-blas" }
 tlinalg-capi = { version = "0.3.1", path = "crates/tlinalg-capi" }
 tlinalg-testkit = { path = "crates/tlinalg-testkit" }
 # tensor4all's dense-matrix library, published as `colmat` from 0.34 on (it was `t4a-faer` up to
