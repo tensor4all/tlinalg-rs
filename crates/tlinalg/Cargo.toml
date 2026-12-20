@@ -11,7 +11,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 # The workspace default stays `false` so the unpublished crates (testkit, parity,
-# bench) cannot be published by accident; these two opt in.
+# bench, capi, tlinalg-blas) cannot be published by accident; tlinalg opts in.
 publish = true
 
 [dependencies]
