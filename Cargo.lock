@@ -1582,7 +1582,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tlinalg"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "colmat",
  "num-complex",
@@ -1609,7 +1609,7 @@ dependencies = [
 
 [[package]]
 name = "tlinalg-blas"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "blas-src",
  "cblas-sys",
