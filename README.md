@@ -21,7 +21,7 @@ library is about matrices instead of tensors.
 | Crate | Role |
 |---|---|
 | `tlinalg` | The faer-backed provider, with the batch-direction lane fan-out forked over the caller's `Exec` token. |
-| `tlinalg-blas` | The LAPACK/BLAS provider: vendor calls and their argument marshalling, a serial batch loop, vendor-owned threading. |
+| `tlinalg-blas` | The LAPACK/BLAS comparison provider, unpublished and not depended on by any published crate (used by `tlbench` via `link-openblas` / `link-mkl` features and by `tlinalg-parity`); last published version 0.8.0. |
 | `tlinalg-gpu` | The GPU vendor-library provider, one Cargo feature per vendor (`cuda`: runtime-loaded cuSOLVER/cuBLAS bindings; `rocm`: runtime-loaded rocSOLVER/rocBLAS bindings; both additive, one shared loader). No tensor types; the host chooses the vendor at run time. |
 | `tlinalg-testkit` | Dev-only, unpublished: provider-neutral test helpers (scalar test trait, generators, reference arithmetic, batched layouts, counting allocator). |
 | `tlinalg-parity` | Dev-only, unpublished: the same batched cases through both providers, compared gauge-aware. |

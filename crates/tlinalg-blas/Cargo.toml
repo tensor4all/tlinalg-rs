@@ -7,11 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-# The workspace default stays `false` so the unpublished crates (testkit, parity,
-# bench) cannot be published by accident; these two opt in.
-publish = true
-# The SVD regression matrices are read at run time from the repository checkout; they are not
-# part of the published library.
+# Benchmark-only comparison provider for tlbench; no longer published (last release 0.8.0).
+publish = false
+# The SVD regression matrices are read at run time from the repository checkout.
 exclude = ["tests/data"]
 
 [features]

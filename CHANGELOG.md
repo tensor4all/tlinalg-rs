@@ -1,7 +1,6 @@
 # Changelog
 
-Changes to the published `tlinalg` crate. `tlinalg-blas` is versioned separately; a release here
-names it only when its version moves. `tlinalg-gpu` is versioned separately too.
+Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
 ## tlinalg-gpu 0.1.1 (unreleased)
 
