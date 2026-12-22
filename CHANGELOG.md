@@ -2,7 +2,14 @@
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
-## tlinalg-gpu 0.1.1 (unreleased)
+## tlinalg-gpu 0.1.2
+
+Feature `cuda`: runtime-loaded cuSOLVER `gesvdjBatched` bindings (#145).
+`CusolverDnHandle::gesvdj_batched_buffer_size` and `CusolverDnHandle::gesvdj_batched` cover the
+four dtypes (`m <= 32`, `n <= 32`). Additive: no existing signature changed. The eight new symbols
+are resolved when cuSOLVER is loaded, as the existing ones are. `rocm` is unchanged.
+
+## tlinalg-gpu 0.1.1
 
 Feature `rocm` (tenferro-rs#2489, M3): runtime-loaded rocBLAS and rocSOLVER (`vendor::rocm`:
 handles, GEMM for the four dtypes, `potrf` / `getrf` / `geqrf`) with a HIP runtime device-count
