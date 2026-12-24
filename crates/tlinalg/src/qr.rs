@@ -22,7 +22,7 @@
 use core::mem::MaybeUninit;
 
 use faer::dyn_stack::{MemStack, StackReq};
-use faer::{Conj, MatMut, MatRef};
+use faer::{MatMut, MatRef};
 use strided_view::RawStridedRef;
 
 use crate::batch::{self, fixed_out, BatchedRef, FixedOut, Push, Sink, Slot, VecOut};
@@ -51,12 +51,14 @@ fn block_size<E: faer::traits::ComplexField>(m: usize, n: usize) -> usize {
     faer::linalg::qr::no_pivoting::factor::recommended_block_size::<E>(m, n)
 }
 
-/// The apply scratch of the thin-`Q` formation (faer's sequence apply on the left).
-fn apply_req<E: faer::traits::ComplexField>(m: usize, n: usize) -> StackReq {
-    let k = m.min(n);
-    let block = block_size::<E>(m, n);
-    faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_scratch::<E>(
-        m, block, k,
+/// The scratch of the thin-`Q` formation.
+fn apply_req<E: faer::traits::ComplexField>(m: usize, n: usize, par: faer::ParShape) -> StackReq {
+    faer::linalg::qr::no_pivoting::unitary::unitary_scratch::<E>(
+        m,
+        n,
+        m.min(n),
+        block_size::<E>(m, n),
+        par,
     )
 }
 
@@ -86,7 +88,7 @@ fn qr_req<E: faer::traits::ComplexField>(
         .and(StackReq::new::<usize>(permutation))
         .and(StackReq::new::<usize>(inverse_permutation))
         .and(faer_req(qr_req_factor::<E>(m, n, pivoting, par)))
-        .and(faer_req(apply_req::<E>(m, n)))
+        .and(faer_req(apply_req::<E>(m, n, par)))
 }
 
 /// Reject shapes whose products the lane requirement multiplies, before any faer helper sees them.
@@ -214,7 +216,7 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
         let (inverse_permutation, stack) = zeros::<usize>(stack, if pivoting { n } else { 0 }, &0);
         let factor_req = qr_req_factor::<E>(m, n, pivoting, par);
         let (factor_mem, stack) = bytes(stack, factor_req.unaligned_bytes_required());
-        let (apply_mem, _) = bytes(stack, apply_req::<E>(m, n).unaligned_bytes_required());
+        let (apply_mem, _) = bytes(stack, apply_req::<E>(m, n, par).unaligned_bytes_required());
         QrScratch {
             m,
             n,
@@ -240,29 +242,12 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
 
     /// Write the thin `Q` from the reflectors in `work`/`coeff` into the caller's output.
     fn form_q<T: FaerScalar<Entity = E>>(&mut self, q: &mut Sink<'_, T>, par: faer::Par<'_>) {
-        let (m, n, block) = (self.m, self.n, self.block);
-        let k = m.min(n);
-        // `Q = H_1 ... H_k I`: the output region starts as the thin identity.
-        let region = T::entity_slice_mut(q.fill(m * k, |index| {
-            if index % m == index / m {
-                T::parity(false)
-            } else {
-                T::default()
-            }
-        }));
-        faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
-            MatRef::from_column_major_slice(self.work, m, n).subcols(0, k),
-            MatRef::from_column_major_slice(self.coeff, block, k),
-            Conj::No,
-            MatMut::from_column_major_slice_mut(region, m, k),
-            par,
-            MemStack::new(&mut *self.apply_mem),
-        );
+        let k = self.m.min(self.n);
+        let region = T::entity_slice_mut(q.fill_zeroed(self.m * k));
+        self.write_q(region, par);
     }
 
-    /// Write the positively gauged thin `Q·D` from the reflectors in `work`/`coeff` into the
-    /// caller's output by seeding the initial diagonal with `D = diag(phase(R_jj))` instead of the
-    /// identity.
+    /// Write the positively gauged thin `Q·D`, `D = diag(phase(R_jj))`, into the caller's output.
     fn form_q_positive<T: FaerScalar<Entity = E>>(
         &mut self,
         q: &mut Sink<'_, T>,
@@ -270,19 +255,36 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
     ) where
         E: Copy,
     {
-        let (m, n, block) = (self.m, self.n, self.block);
-        let k = m.min(n);
-        // `Q·D = H_1 ... H_k (I_{m,k}·D)`: seeding `D` takes O(k) work and avoids any post-pass
-        // over the `m x k` factor.
+        let m = self.m;
+        let k = m.min(self.n);
         let region = T::entity_slice_mut(q.fill_zeroed(m * k));
+        self.write_q(region, par);
+        // The structured formation starts from the identity, so `D` scales the finished columns:
+        // `O(m k)` next to the `O(m k²)` formation.
+        let one = <E as faer::traits::ComplexField>::one_impl();
         for j in 0..k {
-            region[j + j * m] = T::positive_gauge(self.work[j * m + j]).0;
+            let phase = T::positive_gauge(self.work[j * m + j]).0;
+            if phase != one {
+                for value in &mut region[j * m..(j + 1) * m] {
+                    *value = T::entity_mul(*value, phase);
+                }
+            }
         }
-        faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
-            MatRef::from_column_major_slice(self.work, m, n).subcols(0, k),
-            MatRef::from_column_major_slice(self.coeff, block, k),
-            Conj::No,
+    }
+
+    /// Form `Q = H_1 ... H_k I` in the zeroed `m x k` `region`.
+    ///
+    /// faer's `unitary` applies each reflector block only to the columns it can change (LAPACK's
+    /// `orgqr`): a block that starts at reflector `s` leaves the first `s` columns of the identity
+    /// alone. A plain sequence apply updates all `k` columns with every block (#155).
+    fn write_q(&mut self, region: &mut [E], par: faer::Par<'_>) {
+        let (m, n) = (self.m, self.n);
+        let k = m.min(n);
+        faer::linalg::qr::no_pivoting::unitary::unitary(
             MatMut::from_column_major_slice_mut(region, m, k),
+            MatRef::from_column_major_slice(self.work, m, n),
+            MatRef::from_column_major_slice(self.coeff, self.block, k),
+            false,
             par,
             MemStack::new(&mut *self.apply_mem),
         );

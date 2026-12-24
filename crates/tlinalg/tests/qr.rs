@@ -334,6 +334,35 @@ fn qr_positive_shapes<T: TestScalar + FaerScalar>() {
 }
 for_each_scalar!(qr_positive_shapes_suite, qr_positive_shapes);
 
+/// Shapes above faer's one-reflector-at-a-time sizes, so `Q` is formed block by block and each
+/// block starts at a different column of the identity (#155). The last block is a partial one.
+fn blocked_thin_q<T: TestScalar + FaerScalar>() {
+    for (m, n) in [(150, 101), (113, 113), (107, 160)] {
+        let k = m.min(n);
+        let a = matrix::<T>(m, n, 211);
+        let dims = [m, n];
+        let strides = [1isize, m as isize];
+        let view = RawStridedRef::new(&a, &dims, &strides, 0).unwrap();
+        let tol = T::TOL * 10.0;
+
+        let (mut q, mut r) = (Vec::new(), Vec::new());
+        tlinalg::qr::qr(Op::Qr, view, &mut q, &mut r, &mut Exec::serial()).unwrap();
+        let (q, r) = (widen(&q), widen(&r));
+        assert_orthonormal_columns(&q, m, k, tol);
+        assert_close(&matmul(&q, &r, m, k, n), &widen(&a), tol, "blocked Q R");
+
+        let (mut q_pos, mut r_pos) = (Vec::new(), Vec::new());
+        tlinalg::qr::qr_positive(Op::Qr, view, &mut q_pos, &mut r_pos, &mut Exec::serial())
+            .unwrap();
+        let (q_pos, r_pos) = (widen(&q_pos), widen(&r_pos));
+        assert_positive_real_diagonal(&r_pos, k);
+        let (q_ref, r_ref) = post_gauge(&q, &r, m, n);
+        assert_close(&q_pos, &q_ref, tol, "blocked Q_pos");
+        assert_close(&r_pos, &r_ref, tol, "blocked R_pos");
+    }
+}
+for_each_scalar!(blocked_thin_q_suite, blocked_thin_q);
+
 fn qr_positive_rank_deficient<T: TestScalar + FaerScalar>() {
     let check = |a: &[T], m: usize, n: usize, label: &str| {
         let k = m.min(n);

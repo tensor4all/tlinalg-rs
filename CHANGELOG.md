@@ -2,6 +2,13 @@
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
+## Unreleased (tlinalg)
+
+`qr`, `qr_positive` and `rank_revealing_qr` form their thin `Q` with colmat's structured
+formation, which applies each reflector block only to the columns it can change, instead of a full
+sequence apply on the identity (#155). No signature or convention changes; `Q` differs from
+0.17.0 in rounding only.
+
 ## tlinalg-gpu 0.1.2
 
 Feature `cuda`: runtime-loaded cuSOLVER `gesvdjBatched` bindings (#145).
