@@ -4,13 +4,13 @@
 //!
 //! [`qr`] and [`rank_revealing_qr`] return the **raw** faer factors with no sign/phase gauge
 //! applied, matching the pre-extraction paths. [`qr_positive`], [`qr_positive_into`] and
-//! [`qr_positive_into_init`] apply the positive-diagonal gauge inside the factorization (`Q·D` and
-//! `conj(D)·R` with `D = diag(phase(R_jj))` and `phase(0) = 1`, matching MatrixAlgebraKit's
-//! `positive = true`), so `R` has a real non-negative diagonal with no separate post-pass over the
-//! outputs. For the rank-revealing variant the rank decision (tolerances) and the non-finite screen
-//! stay in the host; [`magnitude`] is the diagonal measure it was computed with. An all-zero item
-//! is not factored: it gets the leading identity columns as `Q`, a zero `R` and the identity
-//! permutation, exactly as `tlinalg-blas` and the pre-extraction host did.
+//! [`qr_positive_into_init`] return `Q·D` and `conj(D)·R` with `D = diag(phase(R_jj))` and
+//! `phase(0) = 1`, matching MatrixAlgebraKit's `positive = true`, so `R` has a real non-negative
+//! diagonal. `R` is gauged while it is copied out, `Q` by scaling its finished columns. For the
+//! rank-revealing variant the rank decision (tolerances) and the non-finite screen stay in the
+//! host; [`magnitude`] is the diagonal measure it was computed with. An all-zero item is not
+//! factored: it gets the leading identity columns as `Q`, a zero `R` and the identity permutation,
+//! exactly as `tlinalg-blas` and the pre-extraction host did.
 //!
 //! # Borrowed workspace
 //!
@@ -272,7 +272,7 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
         }
     }
 
-    /// Form `Q = H_1 ... H_k I` in the zeroed `m x k` `region`.
+    /// Form `Q = H_1 ... H_k I` in the `m x k` `region`, whose old values are not read.
     ///
     /// faer's `unitary` applies each reflector block only to the columns it can change (LAPACK's
     /// `orgqr`): a block that starts at reflector `s` leaves the first `s` columns of the identity
@@ -576,9 +576,8 @@ pub fn qr_into_init<T: FaerScalar>(
 /// Thin QR in the positive-diagonal gauge of every `m x n` matrix of a batch, `A = Q R`, into
 /// caller-owned storage.
 ///
-/// Applies `Q·D` and `conj(D)·R` inside the factorization with `D = diag(phase(R_jj))` and
-/// `phase(0) = 1` (matching MatrixAlgebraKit's `positive = true`), so every diagonal entry of `R`
-/// is real and non-negative with no post-pass over the outputs.
+/// Returns `Q·D` and `conj(D)·R` with `D = diag(phase(R_jj))` and `phase(0) = 1` (matching
+/// MatrixAlgebraKit's `positive = true`), so every diagonal entry of `R` is real and non-negative.
 ///
 /// `q` and `r` hold `m * min(m, n)` and `min(m, n) * n` uninitialised elements per batch item.
 /// The workspace is the one [`qr_workspace`] reports for the same `m`, `n`, batch and token; the
@@ -760,8 +759,7 @@ pub fn qr<T: FaerScalar>(
 /// `input` is `[m, n, b...]`. Per item, `q` receives the column-major `m x min(m, n)` factor with
 /// orthonormal columns and `r` the column-major upper-trapezoidal `min(m, n) x n` factor whose
 /// diagonal entries are real and non-negative (phase `1` on a zero diagonal entry, matching
-/// MatrixAlgebraKit's `positive = true`). The gauge is applied inside the factorization rather than
-/// as a post-pass.
+/// MatrixAlgebraKit's `positive = true`).
 ///
 /// This is the `Vec` wrapper of [`qr_positive_into`]: it reserves both outputs and allocates one
 /// scratch block of [`qr_workspace`] bytes per call.
