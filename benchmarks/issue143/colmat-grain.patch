@@ -1,0 +1,19 @@
+diff --git a/faer/src/linalg/householder.rs b/faer/src/linalg/householder.rs
+index 0b51158..b948460 100644
+--- a/faer/src/linalg/householder.rs
++++ b/faer/src/linalg/householder.rs
+@@ -975 +975,6 @@ fn apply_block_householder_on_the_left_in_place_generic<
+-		let mut n_tasks = Ord::min(threads, K.unbound());
++		let task_cap = if N.unbound() == 1 {
++			(K.unbound() / 4).max(1)
++		} else {
++			K.unbound()
++		};
++		let mut n_tasks = Ord::min(threads, task_cap);
+@@ -1032 +1037 @@ fn apply_block_householder_on_the_left_in_place_generic<
+-			split_width = width;
++			split_width = if N.unbound() == 1 { n_tasks } else { width };
+@@ -1136 +1141,2 @@ fn apply_block_householder_on_the_left_in_place_generic<
+-			func((tmp.as_dyn_cols_mut(), matrix.as_dyn_cols_mut()), par);
++			let inner = if N.unbound() == 1 { Par::Seq } else { par };
++			func((tmp.as_dyn_cols_mut(), matrix.as_dyn_cols_mut()), inner);

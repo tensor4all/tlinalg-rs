@@ -168,6 +168,44 @@ fn compact_factor_panel<T: FaerScalar>(
     }
 }
 
+#[cfg(test)]
+mod issue143;
+
+/// Apply the completed left panel to columns `start + bs..end`.
+fn compact_apply_panel<E: faer::traits::ComplexField>(
+    qr: &mut MatMut<'_, E>,
+    factor: MatMut<'_, E>,
+    mem: &mut [MaybeUninit<u8>],
+    start: usize,
+    end: usize,
+    mut par: faer::Par<'_>,
+) {
+    let bs = factor.nrows();
+    let rows = qr.nrows() - start;
+    let (panel, trailing) = qr.rb_mut().split_at_col_mut(start + bs);
+    let basis = panel.into_const().subrows(start, rows).subcols(start, bs);
+    let mut factor = factor;
+    faer::linalg::householder::upgrade_householder_factor(
+        factor.rb_mut(),
+        basis,
+        bs,
+        1,
+        par.reborrow(),
+    );
+    let target = trailing
+        .subrows_mut(start, rows)
+        .subcols_mut(0, end - start - bs);
+    // QR takes H_(bs-1) ... H_0, the adjoint of the compact-WY factor.
+    faer::linalg::householder::apply_block_householder_transpose_on_the_left_in_place_with_conj(
+        basis,
+        factor.as_ref(),
+        Conj::Yes,
+        target,
+        par,
+        MemStack::new(mem),
+    );
+}
+
 /// Factor one compact `rows x cols` matrix in place, pushing its coefficients.
 fn compact_factor_item<T: FaerScalar>(
     data: &mut [T],
@@ -184,34 +222,17 @@ fn compact_factor_item<T: FaerScalar>(
     let mut start = 0;
     while start < k {
         let bs = block.min(k - start);
-        compact_factor_panel::<T>(&mut qr, factor, mem, start, bs, coeff, par.reborrow());
+        let mut tile = factor.rb_mut().subrows_mut(0, bs).subcols_mut(0, bs);
+        #[cfg(test)]
+        if issue143::active() {
+            issue143::panel::<T>(&mut qr, &mut tile, mem, start, coeff, par.reborrow());
+        } else {
+            compact_factor_panel::<T>(&mut qr, &mut tile, mem, start, bs, coeff, par.reborrow());
+        }
+        #[cfg(not(test))]
+        compact_factor_panel::<T>(&mut qr, &mut tile, mem, start, bs, coeff, par.reborrow());
         if start + bs < cols {
-            // Apply the panel's whole reflector sequence to the trailing columns at once, as the
-            // compact-WY factor of the block. QR applies `H_0` first and `H_(bs-1)` last, so the
-            // trailing columns take `H_(bs-1) ... H_0` -- the adjoint of `I - V T^-1 V^H`, which
-            // is the transpose form faer's own blocked QR uses.
-            let (panel, mut trailing) = qr.rb_mut().split_at_col_mut(start + bs);
-            let basis = panel
-                .into_const()
-                .subrows(start, rows - start)
-                .subcols(start, bs);
-            faer::linalg::householder::upgrade_householder_factor(
-                factor.rb_mut().subrows_mut(0, bs).subcols_mut(0, bs),
-                basis,
-                bs,
-                1,
-                par.reborrow(),
-            );
-            let factor_tile = factor.as_ref().subrows(0, bs).subcols(0, bs);
-            let target = trailing.rb_mut().subrows_mut(start, rows - start);
-            faer::linalg::householder::apply_block_householder_transpose_on_the_left_in_place_with_conj(
-                basis,
-                factor_tile,
-                Conj::Yes,
-                target,
-                par.reborrow(),
-                MemStack::new(mem),
-            );
+            compact_apply_panel(&mut qr, tile, mem, start, cols, par.reborrow());
         }
         start += bs;
     }
