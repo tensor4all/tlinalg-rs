@@ -55,7 +55,15 @@ fn qr_reconstructs<T: TestScalar + FaerScalar>() {
 for_each_scalar!(qr_reconstruction, qr_reconstructs);
 
 fn rrqr_reconstructs<T: TestScalar + FaerScalar>() {
-    for (m, n) in [(4, 4), (6, 3), (3, 6)] {
+    check_rrqr::<T>(&[(4, 4), (6, 3), (3, 6)], T::TOL, &mut Exec::serial());
+}
+
+fn check_rrqr<T: TestScalar + FaerScalar>(
+    shapes: &[(usize, usize)],
+    tol: f64,
+    exec: &mut Exec<'_>,
+) {
+    for &(m, n) in shapes {
         let a = matrix::<T>(m, n, 37);
         let (mut q, mut r) = (Vec::new(), Vec::new());
         let perm = rank_revealing_qr(
@@ -65,7 +73,7 @@ fn rrqr_reconstructs<T: TestScalar + FaerScalar>() {
             RawStridedRef::new(&a, &[m, n], &[1, m as isize], 0).unwrap(),
             &mut q,
             &mut r,
-            &mut Exec::serial(),
+            exec,
         )
         .unwrap();
         let k = m.min(n);
@@ -75,10 +83,10 @@ fn rrqr_reconstructs<T: TestScalar + FaerScalar>() {
         // |r_ii| is non-increasing: the pivoting is rank revealing.
         let diag: Vec<f64> = (0..k).map(|i| magnitude(r[i + i * k])).collect();
         for pair in diag.windows(2) {
-            assert!(pair[0] + T::TOL >= pair[1], "{diag:?}");
+            assert!(pair[0] + tol >= pair[1], "{diag:?}");
         }
         let (q, r) = (widen(&q), widen(&r));
-        assert_orthonormal_columns(&q, m, k, T::TOL);
+        assert_orthonormal_columns(&q, m, k, tol);
         assert_upper(&r, k, n);
         let a = widen(&a);
         let mut ap = vec![Complex64::new(0.0, 0.0); m * n];
@@ -87,7 +95,7 @@ fn rrqr_reconstructs<T: TestScalar + FaerScalar>() {
                 ap[row + col * m] = a[row + source as usize * m];
             }
         }
-        assert_close(&matmul(&q, &r, m, k, n), &ap, T::TOL, "Q R = A P");
+        assert_close(&matmul(&q, &r, m, k, n), &ap, tol, "Q R = A P");
     }
 }
 for_each_scalar!(rrqr_reconstruction, rrqr_reconstructs);
@@ -333,6 +341,51 @@ fn qr_positive_shapes<T: TestScalar + FaerScalar>() {
     );
 }
 for_each_scalar!(qr_positive_shapes_suite, qr_positive_shapes);
+
+/// Shapes above faer's one-reflector-at-a-time sizes, so `Q` is formed block by block and each
+/// block starts at a different column of the identity (#155). The last block is a partial one.
+fn blocked_thin_q<T: TestScalar + FaerScalar>() {
+    check_blocked_thin_q::<T>(&mut Exec::serial());
+    let team = threadteam::Pool::builder()
+        .threads(4)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap()
+        .into_team(4);
+    // No team on a host that cannot place four threads.
+    if let Ok(team) = team {
+        let policy = tcontract_exec::BatchPolicy::default();
+        check_blocked_thin_q::<T>(&mut Exec::from_token(team.exec(4), None, policy));
+    }
+}
+
+fn check_blocked_thin_q<T: TestScalar + FaerScalar>(exec: &mut Exec<'_>) {
+    let shapes = [(150, 101), (113, 113), (107, 160)];
+    check_rrqr::<T>(&shapes, T::TOL * 10.0, exec);
+    for (m, n) in shapes {
+        let k = m.min(n);
+        let a = matrix::<T>(m, n, 211);
+        let dims = [m, n];
+        let strides = [1isize, m as isize];
+        let view = RawStridedRef::new(&a, &dims, &strides, 0).unwrap();
+        let tol = T::TOL * 10.0;
+
+        let (mut q, mut r) = (Vec::new(), Vec::new());
+        tlinalg::qr::qr(Op::Qr, view, &mut q, &mut r, exec).unwrap();
+        let (q, r) = (widen(&q), widen(&r));
+        assert_orthonormal_columns(&q, m, k, tol);
+        assert_close(&matmul(&q, &r, m, k, n), &widen(&a), tol, "blocked Q R");
+
+        let (mut q_pos, mut r_pos) = (Vec::new(), Vec::new());
+        tlinalg::qr::qr_positive(Op::Qr, view, &mut q_pos, &mut r_pos, exec).unwrap();
+        let (q_pos, r_pos) = (widen(&q_pos), widen(&r_pos));
+        assert_positive_real_diagonal(&r_pos, k);
+        let (q_ref, r_ref) = post_gauge(&q, &r, m, n);
+        assert_close(&q_pos, &q_ref, tol, "blocked Q_pos");
+        assert_close(&r_pos, &r_ref, tol, "blocked R_pos");
+    }
+}
+for_each_scalar!(blocked_thin_q_suite, blocked_thin_q);
 
 fn qr_positive_rank_deficient<T: TestScalar + FaerScalar>() {
     let check = |a: &[T], m: usize, n: usize, label: &str| {

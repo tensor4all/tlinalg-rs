@@ -4,13 +4,13 @@
 //!
 //! [`qr`] and [`rank_revealing_qr`] return the **raw** faer factors with no sign/phase gauge
 //! applied, matching the pre-extraction paths. [`qr_positive`], [`qr_positive_into`] and
-//! [`qr_positive_into_init`] apply the positive-diagonal gauge inside the factorization (`Q·D` and
-//! `conj(D)·R` with `D = diag(phase(R_jj))` and `phase(0) = 1`, matching MatrixAlgebraKit's
-//! `positive = true`), so `R` has a real non-negative diagonal with no separate post-pass over the
-//! outputs. For the rank-revealing variant the rank decision (tolerances) and the non-finite screen
-//! stay in the host; [`magnitude`] is the diagonal measure it was computed with. An all-zero item
-//! is not factored: it gets the leading identity columns as `Q`, a zero `R` and the identity
-//! permutation, exactly as `tlinalg-blas` and the pre-extraction host did.
+//! [`qr_positive_into_init`] return `Q·D` and `conj(D)·R` with `D = diag(phase(R_jj))` and
+//! `phase(0) = 1`, matching MatrixAlgebraKit's `positive = true`, so `R` has a real non-negative
+//! diagonal. `R` is gauged while it is copied out, `Q` by scaling its finished columns. For the
+//! rank-revealing variant the rank decision (tolerances) and the non-finite screen stay in the
+//! host; [`magnitude`] is the diagonal measure it was computed with. An all-zero item is not
+//! factored: it gets the leading identity columns as `Q`, a zero `R` and the identity permutation,
+//! exactly as `tlinalg-blas` and the pre-extraction host did.
 //!
 //! # Borrowed workspace
 //!
@@ -22,7 +22,7 @@
 use core::mem::MaybeUninit;
 
 use faer::dyn_stack::{MemStack, StackReq};
-use faer::{Conj, MatMut, MatRef};
+use faer::{MatMut, MatRef};
 use strided_view::RawStridedRef;
 
 use crate::batch::{self, fixed_out, BatchedRef, FixedOut, Push, Sink, Slot, VecOut};
@@ -51,12 +51,14 @@ fn block_size<E: faer::traits::ComplexField>(m: usize, n: usize) -> usize {
     faer::linalg::qr::no_pivoting::factor::recommended_block_size::<E>(m, n)
 }
 
-/// The apply scratch of the thin-`Q` formation (faer's sequence apply on the left).
-fn apply_req<E: faer::traits::ComplexField>(m: usize, n: usize) -> StackReq {
-    let k = m.min(n);
-    let block = block_size::<E>(m, n);
-    faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_scratch::<E>(
-        m, block, k,
+/// The scratch of the thin-`Q` formation.
+fn apply_req<E: faer::traits::ComplexField>(m: usize, n: usize, par: faer::ParShape) -> StackReq {
+    faer::linalg::qr::no_pivoting::unitary::unitary_scratch::<E>(
+        m,
+        n,
+        m.min(n),
+        block_size::<E>(m, n),
+        par,
     )
 }
 
@@ -86,7 +88,7 @@ fn qr_req<E: faer::traits::ComplexField>(
         .and(StackReq::new::<usize>(permutation))
         .and(StackReq::new::<usize>(inverse_permutation))
         .and(faer_req(qr_req_factor::<E>(m, n, pivoting, par)))
-        .and(faer_req(apply_req::<E>(m, n)))
+        .and(faer_req(apply_req::<E>(m, n, par)))
 }
 
 /// Reject shapes whose products the lane requirement multiplies, before any faer helper sees them.
@@ -214,7 +216,7 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
         let (inverse_permutation, stack) = zeros::<usize>(stack, if pivoting { n } else { 0 }, &0);
         let factor_req = qr_req_factor::<E>(m, n, pivoting, par);
         let (factor_mem, stack) = bytes(stack, factor_req.unaligned_bytes_required());
-        let (apply_mem, _) = bytes(stack, apply_req::<E>(m, n).unaligned_bytes_required());
+        let (apply_mem, _) = bytes(stack, apply_req::<E>(m, n, par).unaligned_bytes_required());
         QrScratch {
             m,
             n,
@@ -240,29 +242,12 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
 
     /// Write the thin `Q` from the reflectors in `work`/`coeff` into the caller's output.
     fn form_q<T: FaerScalar<Entity = E>>(&mut self, q: &mut Sink<'_, T>, par: faer::Par<'_>) {
-        let (m, n, block) = (self.m, self.n, self.block);
-        let k = m.min(n);
-        // `Q = H_1 ... H_k I`: the output region starts as the thin identity.
-        let region = T::entity_slice_mut(q.fill(m * k, |index| {
-            if index % m == index / m {
-                T::parity(false)
-            } else {
-                T::default()
-            }
-        }));
-        faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
-            MatRef::from_column_major_slice(self.work, m, n).subcols(0, k),
-            MatRef::from_column_major_slice(self.coeff, block, k),
-            Conj::No,
-            MatMut::from_column_major_slice_mut(region, m, k),
-            par,
-            MemStack::new(&mut *self.apply_mem),
-        );
+        let k = self.m.min(self.n);
+        let region = T::entity_slice_mut(q.fill_zeroed(self.m * k));
+        self.write_q(region, par);
     }
 
-    /// Write the positively gauged thin `Q·D` from the reflectors in `work`/`coeff` into the
-    /// caller's output by seeding the initial diagonal with `D = diag(phase(R_jj))` instead of the
-    /// identity.
+    /// Write the positively gauged thin `Q·D`, `D = diag(phase(R_jj))`, into the caller's output.
     fn form_q_positive<T: FaerScalar<Entity = E>>(
         &mut self,
         q: &mut Sink<'_, T>,
@@ -270,19 +255,36 @@ impl<'w, E: faer::traits::ComplexField> QrScratch<'w, E> {
     ) where
         E: Copy,
     {
-        let (m, n, block) = (self.m, self.n, self.block);
-        let k = m.min(n);
-        // `Q·D = H_1 ... H_k (I_{m,k}·D)`: seeding `D` takes O(k) work and avoids any post-pass
-        // over the `m x k` factor.
+        let m = self.m;
+        let k = m.min(self.n);
         let region = T::entity_slice_mut(q.fill_zeroed(m * k));
+        self.write_q(region, par);
+        // The structured formation starts from the identity, so `D` scales the finished columns:
+        // `O(m k)` next to the `O(m k²)` formation.
+        let one = <E as faer::traits::ComplexField>::one_impl();
         for j in 0..k {
-            region[j + j * m] = T::positive_gauge(self.work[j * m + j]).0;
+            let phase = T::positive_gauge(self.work[j * m + j]).0;
+            if phase != one {
+                for value in &mut region[j * m..(j + 1) * m] {
+                    *value = T::entity_mul(*value, phase);
+                }
+            }
         }
-        faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
-            MatRef::from_column_major_slice(self.work, m, n).subcols(0, k),
-            MatRef::from_column_major_slice(self.coeff, block, k),
-            Conj::No,
+    }
+
+    /// Form `Q = H_1 ... H_k I` in the `m x k` `region`, whose old values are not read.
+    ///
+    /// faer's `unitary` applies each reflector block only to the columns it can change (LAPACK's
+    /// `orgqr`): a block that starts at reflector `s` leaves the first `s` columns of the identity
+    /// alone. A plain sequence apply updates all `k` columns with every block (#155).
+    fn write_q(&mut self, region: &mut [E], par: faer::Par<'_>) {
+        let (m, n) = (self.m, self.n);
+        let k = m.min(n);
+        faer::linalg::qr::no_pivoting::unitary::unitary(
             MatMut::from_column_major_slice_mut(region, m, k),
+            MatRef::from_column_major_slice(self.work, m, n),
+            MatRef::from_column_major_slice(self.coeff, self.block, k),
+            false,
             par,
             MemStack::new(&mut *self.apply_mem),
         );
@@ -574,9 +576,8 @@ pub fn qr_into_init<T: FaerScalar>(
 /// Thin QR in the positive-diagonal gauge of every `m x n` matrix of a batch, `A = Q R`, into
 /// caller-owned storage.
 ///
-/// Applies `Q·D` and `conj(D)·R` inside the factorization with `D = diag(phase(R_jj))` and
-/// `phase(0) = 1` (matching MatrixAlgebraKit's `positive = true`), so every diagonal entry of `R`
-/// is real and non-negative with no post-pass over the outputs.
+/// Returns `Q·D` and `conj(D)·R` with `D = diag(phase(R_jj))` and `phase(0) = 1` (matching
+/// MatrixAlgebraKit's `positive = true`), so every diagonal entry of `R` is real and non-negative.
 ///
 /// `q` and `r` hold `m * min(m, n)` and `min(m, n) * n` uninitialised elements per batch item.
 /// The workspace is the one [`qr_workspace`] reports for the same `m`, `n`, batch and token; the
@@ -758,8 +759,7 @@ pub fn qr<T: FaerScalar>(
 /// `input` is `[m, n, b...]`. Per item, `q` receives the column-major `m x min(m, n)` factor with
 /// orthonormal columns and `r` the column-major upper-trapezoidal `min(m, n) x n` factor whose
 /// diagonal entries are real and non-negative (phase `1` on a zero diagonal entry, matching
-/// MatrixAlgebraKit's `positive = true`). The gauge is applied inside the factorization rather than
-/// as a post-pass.
+/// MatrixAlgebraKit's `positive = true`).
 ///
 /// This is the `Vec` wrapper of [`qr_positive_into`]: it reserves both outputs and allocates one
 /// scratch block of [`qr_workspace`] bytes per call.
