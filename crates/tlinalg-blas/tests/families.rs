@@ -762,6 +762,72 @@ where
     );
 }
 
+/// `?geev`'s layout: a column stands alone exactly when `WI(j) == 0`, otherwise it and the next
+/// column form a conjugate pair, and the values-only route reports the same eigenvalues.
+fn check_eig_nearly_real<T: TestScalar>(a: &[T], tol: f64, expected: &[Complex64])
+where
+    T::Complex: SharedTestScalar,
+{
+    let n = 2;
+    let input = Strided::compact(a.to_vec(), n, n, None);
+    let (mut w, mut v) = (Vec::new(), Vec::new());
+    let mut ws = TestWorkspace::default();
+    eig(Op::Eig, input.r(), &mut w, Some(&mut v), &mut ws).unwrap();
+    let mut values = Vec::new();
+    eig(Op::EigValues, input.r(), &mut values, None, &mut ws).unwrap();
+    assert_eq!(ws.outstanding(), 0);
+    check_eig_real_pair(
+        &widen(a),
+        &widen(&w),
+        &widen(&v),
+        &widen(&values),
+        expected,
+        tol,
+    );
+}
+
+#[test]
+fn eig_f32_tiny_rotation_pair() {
+    let a = [0.0_f32, -1.0e-7, 1.0e-7, 0.0];
+    check_eig_nearly_real(
+        &a,
+        1e-5,
+        &[Complex64::new(0.0, 1.0e-7), Complex64::new(0.0, -1.0e-7)],
+    );
+}
+
+#[test]
+fn eig_f32_tiny_scaled_complex_pair() {
+    let a = [1.0e-8_f32, -3.0e-8, 2.0e-8, 1.0e-8];
+    let im = 6.0_f64.sqrt() * 1.0e-8;
+    check_eig_nearly_real(
+        &a,
+        1e-5,
+        &[Complex64::new(1.0e-8, im), Complex64::new(1.0e-8, -im)],
+    );
+}
+
+#[test]
+fn eig_f64_tiny_scaled_complex_pair() {
+    let a = [1.0e-17_f64, -3.0e-17, 2.0e-17, 1.0e-17];
+    let im = 6.0_f64.sqrt() * 1.0e-17;
+    check_eig_nearly_real(
+        &a,
+        1e-12,
+        &[Complex64::new(1.0e-17, im), Complex64::new(1.0e-17, -im)],
+    );
+}
+
+#[test]
+fn eig_f64_nilpotent_has_small_residuals() {
+    let a = [-1.0_f64, -1.0, 1.0, 1.0];
+    check_eig_nearly_real(
+        &a,
+        1e-12,
+        &[Complex64::new(0.0, 0.0), Complex64::new(0.0, 0.0)],
+    );
+}
+
 // ---- layout checks (f64) ----
 
 /// `B = 0` (a single rank-2 matrix) and `B = 1` give the same result as one item of a batch.

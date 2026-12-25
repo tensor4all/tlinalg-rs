@@ -167,3 +167,68 @@ fn empty_inputs_clear_the_outputs() {
     .unwrap();
     assert!(real.is_empty() && values.is_empty());
 }
+
+/// The real-input layout follows faer's Schur form: a tiny nonzero imaginary part is a conjugate
+/// pair, and `eig` and `eig_values` agree on the eigenvalues.
+fn check_eig_nearly_real<T: TestScalar + FaerScalar>(a: &[T], tol: f64, expected: &[Complex64])
+where
+    T::Complex: TestScalar,
+{
+    let n = 2;
+    let (dims, strides) = ([n, n], [1, n as isize]);
+    let input = RawStridedRef::new(a, &dims, &strides, 0).unwrap();
+    let (mut w, mut v) = (Vec::new(), Vec::new());
+    eig(Op::Eig, n, input, &mut w, &mut v, &mut Exec::serial()).unwrap();
+    let mut values = Vec::new();
+    eig_values(Op::EigValues, n, input, &mut values, &mut Exec::serial()).unwrap();
+    check_eig_real_pair(
+        &widen(a),
+        &widen(&w),
+        &widen(&v),
+        &widen(&values),
+        expected,
+        tol,
+    );
+}
+
+#[test]
+fn eig_f32_tiny_rotation_pair() {
+    let a = [0.0_f32, -1.0e-7, 1.0e-7, 0.0];
+    check_eig_nearly_real(
+        &a,
+        1e-5,
+        &[Complex64::new(0.0, 1.0e-7), Complex64::new(0.0, -1.0e-7)],
+    );
+}
+
+#[test]
+fn eig_f32_tiny_scaled_complex_pair() {
+    let a = [1.0e-8_f32, -3.0e-8, 2.0e-8, 1.0e-8];
+    let im = 6.0_f64.sqrt() * 1.0e-8;
+    check_eig_nearly_real(
+        &a,
+        1e-5,
+        &[Complex64::new(1.0e-8, im), Complex64::new(1.0e-8, -im)],
+    );
+}
+
+#[test]
+fn eig_f64_tiny_scaled_complex_pair() {
+    let a = [1.0e-17_f64, -3.0e-17, 2.0e-17, 1.0e-17];
+    let im = 6.0_f64.sqrt() * 1.0e-17;
+    check_eig_nearly_real(
+        &a,
+        1e-12,
+        &[Complex64::new(1.0e-17, im), Complex64::new(1.0e-17, -im)],
+    );
+}
+
+#[test]
+fn eig_f64_nilpotent_has_small_residuals() {
+    let a = [-1.0_f64, -1.0, 1.0, 1.0];
+    check_eig_nearly_real(
+        &a,
+        1e-12,
+        &[Complex64::new(0.0, 0.0), Complex64::new(0.0, 0.0)],
+    );
+}

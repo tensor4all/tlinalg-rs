@@ -2,8 +2,8 @@
 //!
 //! Moved from tenferro-linalg's LAPACK backend (same project, MIT OR Apache-2.0). Outputs are always
 //! in the complex counterpart of the input scalar: a real input's conjugate pairs are assembled from
-//! `?geev`'s real/imaginary parts exactly as before the move, treating an imaginary part within
-//! `ε · max(|re|, 1)` of zero as a real eigenvalue.
+//! `?geev`'s real/imaginary parts by the layout `?geev` documents, where `WI(j) == 0` means a
+//! standalone real eigenvalue and any other column is the first of a conjugate pair.
 
 use strided_view::RawStridedRef;
 
@@ -12,10 +12,6 @@ use crate::common::{
     check_info, check_query_info, check_scratch, checked_product, dim_i32, work_len,
 };
 use crate::{LapackScalar, Op, Result, Workspace};
-
-fn eig_imag_is_effectively_zero(real: f64, imag: f64, eps: f64) -> bool {
-    imag.abs() <= eps * real.abs().max(1.0)
-}
 
 /// Eigenvalues, and with `vectors` the right eigenvectors, of every square matrix of a batch.
 ///
@@ -198,14 +194,10 @@ where
     Ok(())
 }
 
-/// Assemble one real input's eigenvalues (and vectors) in the complex counterpart.
 /// Push the real and imaginary parts LAPACK returned, unfiltered.
 ///
-/// [`push_real_pairs`] folds an eigenvalue whose imaginary part is within `epsilon *
-/// max(|re|, 1)` of zero, because its vector conversion has to decide whether a column is a real
-/// eigenvector or the first of a conjugate pair. A values-only call wants no such decision, and the
-/// faer provider reports the raw parts too, so this is what keeps the two providers — and each
-/// provider's pre-extraction output — identical.
+/// A values-only call needs no real/pair decision, and the faer provider reports the raw parts too,
+/// so this keeps the two providers — and each provider's pre-extraction output — identical.
 fn push_real_values<T: LapackScalar>(w: &[T], wi: &[T::Real], values: &mut Vec<T::Complex>) {
     values.extend(
         w.iter()
@@ -214,6 +206,9 @@ fn push_real_values<T: LapackScalar>(w: &[T], wi: &[T::Real], values: &mut Vec<T
     );
 }
 
+/// Assemble one real input's eigenvalues (and vectors) in the complex counterpart using `?geev`'s
+/// documented layout: a column is a real eigenvector exactly when `WI(j)` is zero, and otherwise
+/// it and the next column form a conjugate pair.
 fn push_real_pairs<T: LapackScalar>(
     n: usize,
     w: &[T],
@@ -229,13 +224,7 @@ fn push_real_pairs<T: LapackScalar>(
     let mut col = 0;
     while col < n {
         let re = w[col].real_part();
-        if col + 1 >= n
-            || eig_imag_is_effectively_zero(
-                T::real_to_f64(re),
-                T::real_to_f64(wi[col]),
-                T::real_epsilon(),
-            )
-        {
+        if col + 1 >= n || wi[col] == <T::Real>::default() {
             values.push(T::complex_from_parts(re, zero));
             if let (Some(vectors), Some(vr)) = (vectors.as_deref_mut(), vr) {
                 for row in 0..n {

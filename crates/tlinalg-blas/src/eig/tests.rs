@@ -1,10 +1,10 @@
 use super::{push_real_pairs, push_real_values};
 use num_complex::Complex64;
 
-/// A real matrix whose eigenvalues have a tiny imaginary part must report what LAPACK returned:
-/// the pair folding `push_real_pairs` needs for its vectors would report these as real.
+/// A tiny nonzero imaginary part is still a conjugate pair: `?geev`'s layout says a column stands
+/// alone only when `WI(j) == 0`, and the values-only route reports the same pair.
 #[test]
-fn values_only_keeps_a_tiny_imaginary_part() {
+fn tiny_imaginary_part_stays_a_conjugate_pair() {
     let (w, wi) = ([1.0_f64, 1.0], [1.0e-18_f64, -1.0e-18]);
     let mut raw = Vec::new();
     push_real_values::<f64>(&w, &wi, &mut raw);
@@ -13,7 +13,22 @@ fn values_only_keeps_a_tiny_imaginary_part() {
         vec![Complex64::new(1.0, 1.0e-18), Complex64::new(1.0, -1.0e-18)]
     );
 
-    let mut folded = Vec::new();
-    push_real_pairs::<f64>(2, &w, &wi, None, &mut folded, None);
-    assert_eq!(folded, vec![Complex64::new(1.0, 0.0); 2]);
+    let mut paired = Vec::new();
+    push_real_pairs::<f64>(2, &w, &wi, None, &mut paired, None);
+    assert_eq!(paired, raw);
+}
+
+/// An exactly zero imaginary part is a standalone real eigenvalue.
+#[test]
+fn zero_imaginary_part_stays_real() {
+    let (w, wi) = ([1.0_f64, 2.0], [0.0_f64, 0.0]);
+    let mut raw = Vec::new();
+    push_real_values::<f64>(&w, &wi, &mut raw);
+    let mut paired = Vec::new();
+    push_real_pairs::<f64>(2, &w, &wi, None, &mut paired, None);
+    assert_eq!(
+        raw,
+        vec![Complex64::new(1.0, 0.0), Complex64::new(2.0, 0.0)]
+    );
+    assert_eq!(paired, raw);
 }

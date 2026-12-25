@@ -11,8 +11,8 @@ use tlinalg_blas::{IndexWorkspace, LapackScalar, Scalar, Workspace};
 /// only carry the shared bound.
 pub use tlinalg_testkit::TestScalar as SharedTestScalar;
 pub use tlinalg_testkit::{
-    adjoint, assert_close, batch_of, identity, matmul, matrix, transpose, widen, Complex32,
-    Complex64, Strided,
+    adjoint, assert_close, batch_of, check_eig_real_pair, identity, matmul, matrix, transpose,
+    widen, Complex32, Complex64, Strided,
 };
 
 /// A workspace that counts what it hands out and what comes back.
