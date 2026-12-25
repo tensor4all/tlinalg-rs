@@ -2,17 +2,19 @@
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
-## Unreleased (tlinalg)
+## tlinalg 0.17.1
+
+`eig` fix (#157), affecting 0.17.0: on real input, a column is a real eigenvector only when its
+imaginary part is exactly zero, matching the Schur layout faer and `?geev` document instead of the
+`ε · max(|re|, 1)` test. A conjugate pair with a tiny imaginary part is now returned as a pair with
+its eigenvectors, and `eig_values` agrees with `eig`.
 
 `qr`, `qr_positive` and `rank_revealing_qr` form their thin `Q` with colmat's structured
-formation, which applies each reflector block only to the columns it can change, instead of a full
-sequence apply on the identity (#155). No signature or convention changes; `Q` differs from
-0.17.0 in rounding only.
+formation (#155, #156), which applies each reflector block only to the columns it can change,
+instead of a full sequence apply on the identity. No signature or convention changes; `Q` differs
+from 0.17.0 in rounding only.
 
-`eig` on real input decides a column is a real eigenvector only when its imaginary part is exactly
-zero, matching the Schur layout faer and `?geev` document instead of an `ε · max(|re|, 1)` test
-(#157). A conjugate pair with a tiny imaginary part is now returned as a pair with its eigenvectors,
-and `eig_values` agrees with `eig`; `tlinalg-blas` applies the same rule.
+`tlinalg-blas` is not published any more since #152; `main` carries the `eig` fix.
 
 ## tlinalg-gpu 0.1.2
 
