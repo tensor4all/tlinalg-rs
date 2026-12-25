@@ -139,8 +139,6 @@ pub trait Symbols: crate::Scalar + Default + PartialEq {
     fn real_part(self) -> Self::Real;
     /// A real value widened to `f64`.
     fn real_to_f64(value: Self::Real) -> f64;
-    /// The machine epsilon of the real scalar, widened to `f64`.
-    fn real_epsilon() -> f64;
     /// `re + i im` in the complex counterpart.
     fn complex_from_parts(re: Self::Real, im: Self::Real) -> Self::Complex;
     /// The real eigenvalue/vector entry `value` as a real scalar; the identity for real scalars.
@@ -653,10 +651,6 @@ macro_rules! impl_real_symbols {
                 value as f64
             }
 
-            fn real_epsilon() -> f64 {
-                <$scalar>::EPSILON as f64
-            }
-
             fn complex_from_parts(re: Self, im: Self) -> $complex {
                 <$complex>::new(re, im)
             }
@@ -873,10 +867,6 @@ macro_rules! impl_complex_symbols {
 
             fn real_to_f64(value: $real) -> f64 {
                 value as f64
-            }
-
-            fn real_epsilon() -> f64 {
-                <$real>::EPSILON as f64
             }
 
             fn complex_from_parts(re: $real, im: $real) -> Self {

@@ -11,8 +11,9 @@ pub mod single;
 /// `ScalarEntity::Complex` that only carry the shared bound.
 pub use tlinalg_testkit::TestScalar as SharedTestScalar;
 pub use tlinalg_testkit::{
-    adjoint, assert_close, batch_buf, broadcast_buf, for_each_scalar, hermitian, hpd, identity,
-    is_symmetric, matmul, matrix, narrow, padded, pivoting, transpose, widen, BatchBuf, Layout,
+    adjoint, assert_close, batch_buf, broadcast_buf, check_eig_real_pair, for_each_scalar,
+    hermitian, hpd, identity, is_symmetric, matmul, matrix, narrow, padded, pivoting, transpose,
+    widen, BatchBuf, Layout,
 };
 
 /// A scalar the faer tests instantiate a kernel for: the shared test scalar, as a `tlinalg` scalar.

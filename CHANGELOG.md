@@ -9,6 +9,11 @@ formation, which applies each reflector block only to the columns it can change,
 sequence apply on the identity (#155). No signature or convention changes; `Q` differs from
 0.17.0 in rounding only.
 
+`eig` on real input decides a column is a real eigenvector only when its imaginary part is exactly
+zero, matching the Schur layout faer and `?geev` document instead of an `ε · max(|re|, 1)` test
+(#157). A conjugate pair with a tiny imaginary part is now returned as a pair with its eigenvectors,
+and `eig_values` agrees with `eig`; `tlinalg-blas` applies the same rule.
+
 ## tlinalg-gpu 0.1.2
 
 Feature `cuda`: runtime-loaded cuSOLVER `gesvdjBatched` bindings (#145).

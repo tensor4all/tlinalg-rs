@@ -8,12 +8,13 @@
 //!
 //! The outputs are always complex: `f32`/`Complex32` input yields `Complex32`, `f64`/`Complex64`
 //! input yields `Complex64`. For real input, faer returns real Schur-form eigenpairs; they are
-//! converted exactly as before:
+//! converted as follows:
 //!
-//! * [`eig`] treats an eigenvalue whose imaginary part is at most `ε · max(|re|, 1)` as real (zero
-//!   imaginary part, real eigenvector); otherwise it emits the conjugate pair `re ± i·im` with the
-//!   eigenvectors `u_j ± i·u_{j+1}`.
-//! * [`eig_values`] copies the real and imaginary parts as faer returned them, without that test.
+//! * [`eig`] follows faer's Schur layout: a column stands alone exactly when its imaginary part is
+//!   zero (a real eigenvalue with a real eigenvector); otherwise it and the next column form the
+//!   conjugate pair `re ± i·im` with the eigenvectors `u_j ± i·u_{j+1}`.
+//! * [`eig_values`] copies the real and imaginary parts as faer returned them, so it reports the same
+//!   layout.
 
 use core::mem::MaybeUninit;
 
@@ -341,11 +342,6 @@ pub fn eig_values<T: FaerScalar>(
     Ok(())
 }
 
-/// `|im| <= ε · max(|re|, 1)`, the test for treating a real-input eigenvalue as real.
-fn imag_is_effectively_zero(real: f64, imag: f64, eps: f64) -> bool {
-    imag.abs() <= eps * real.abs().max(1.0)
-}
-
 /// faer's eigensolver scratch for `n x n` (empty for `n == 0`, which is never decomposed).
 fn evd_req<E: faer::traits::ComplexField>(
     n: usize,
@@ -474,13 +470,7 @@ macro_rules! impl_eig_real {
                 };
                 let mut j = 0;
                 while j < n {
-                    if j + 1 >= n
-                        || imag_is_effectively_zero(
-                            s_re[j] as f64,
-                            s_im[j] as f64,
-                            <$real>::EPSILON as f64,
-                        )
-                    {
+                    if j + 1 >= n || s_im[j] == 0.0 {
                         values.push(<$complex>::new(s_re[j], 0.0));
                         for i in 0..n {
                             vectors.push(<$complex>::new(u[(i, j)], 0.0));

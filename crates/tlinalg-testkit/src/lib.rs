@@ -329,6 +329,71 @@ pub fn assert_close(got: &[Complex64], want: &[Complex64], tol: f64, what: &str)
     }
 }
 
+fn sorted_by_parts(values: &[Complex64]) -> Vec<Complex64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.re.total_cmp(&b.re).then(a.im.total_cmp(&b.im)));
+    sorted
+}
+
+/// Check a real-input 2x2 eigendecomposition from the layout: each eigenpair's residual
+/// `|A v - w v| / (|A|_F |v|)` is within `tol`, the values-only route agrees with `values`, and the
+/// eigenvalues match `expected`.
+pub fn check_eig_real_pair(
+    a: &[Complex64],
+    values: &[Complex64],
+    vectors: &[Complex64],
+    values_only: &[Complex64],
+    expected: &[Complex64],
+    tol: f64,
+) {
+    let n = 2;
+    assert_eq!(a.len(), n * n, "matrix entries");
+    assert_eq!(values.len(), n, "eigenvalue count");
+    assert_eq!(vectors.len(), n * n, "eigenvector count");
+    assert_eq!(values_only.len(), n, "values-only eigenvalue count");
+    assert_eq!(expected.len(), n, "expected eigenvalue count");
+    let scale = a
+        .iter()
+        .map(|z| z.norm_sqr())
+        .sum::<f64>()
+        .sqrt()
+        .max(values.iter().map(|z| z.norm()).fold(0.0, f64::max));
+    let av = matmul(a, vectors, n, n, n);
+    let mut worst = 0.0_f64;
+    for col in 0..n {
+        let mut residual = 0.0_f64;
+        let mut v_norm = 0.0_f64;
+        for row in 0..n {
+            let vj = vectors[row + col * n];
+            let diff = av[row + col * n] - values[col] * vj;
+            residual += diff.norm_sqr();
+            v_norm += vj.norm_sqr();
+        }
+        assert!(v_norm > 0.0, "eigenvector column {col} is zero");
+        worst = worst.max(residual.sqrt() / (scale * v_norm.sqrt()));
+    }
+    assert!(
+        worst <= tol,
+        "eigenpair residual {worst:e} exceeds {tol:e} for matrix {a:?} and values {values:?}"
+    );
+
+    let sorted_values = sorted_by_parts(values);
+    let sorted_only = sorted_by_parts(values_only);
+    for (full, only) in sorted_values.iter().zip(&sorted_only) {
+        assert!(
+            (full - only).norm() <= tol * scale,
+            "eig value {full} and values-only value {only} disagree"
+        );
+    }
+    let sorted_expected = sorted_by_parts(expected);
+    for (got, want) in sorted_values.iter().zip(&sorted_expected) {
+        assert!(
+            (got - want).norm() <= tol * scale,
+            "eig value {got} differs from expected {want}"
+        );
+    }
+}
+
 /// Embed a column-major `m x n` matrix in a padded buffer: leading dimension `m + 2`, starting at
 /// offset `3`, with poison everywhere else. Returns `(storage, strides, offset)`.
 pub fn padded<T: TestScalar>(a: &[T], m: usize, n: usize) -> (Vec<T>, [isize; 2], isize) {
