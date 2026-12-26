@@ -60,6 +60,11 @@ tcontract = { version = "0.23.0" }
 tcontract-exec = { version = "0.18.0" }
 tcontract-kernel = { version = "0.18.1" }
 
+# Prototype branch for issue #143: resolve colmat (directly and through tcontract-exec) at the
+# merge of tensor4all/colmat-rs#455 so both sides share one `Par` type.
+[patch.crates-io]
+colmat = { git = "https://github.com/tensor4all/colmat-rs.git", rev = "64de0de38e1df81060ea2572d83521b9cc865b87" }
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 
