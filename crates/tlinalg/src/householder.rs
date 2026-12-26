@@ -168,6 +168,189 @@ fn compact_factor_panel<T: FaerScalar>(
     }
 }
 
+#[cfg(test)]
+mod issue143;
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PanelApproach {
+    Control,
+    Blocked,
+    Recursive,
+}
+
+#[cfg(test)]
+static PANEL_APPROACH: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+#[cfg(test)]
+pub(super) fn set_panel_approach(approach: PanelApproach) {
+    let code = match approach {
+        PanelApproach::Control => 0,
+        PanelApproach::Blocked => 1,
+        PanelApproach::Recursive => 2,
+    };
+    PANEL_APPROACH.store(code, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+fn panel_approach() -> PanelApproach {
+    match PANEL_APPROACH.load(core::sync::atomic::Ordering::Relaxed) {
+        1 => PanelApproach::Blocked,
+        2 => PanelApproach::Recursive,
+        _ => PanelApproach::Control,
+    }
+}
+
+/// Apply a completed panel of `factor.nrows()` reflectors starting at column `start` to columns
+/// `start + bs..end` through its compact-WY factor.
+fn compact_apply_panel<E: faer::traits::ComplexField>(
+    qr: &mut MatMut<'_, E>,
+    factor: MatMut<'_, E>,
+    mem: &mut [MaybeUninit<u8>],
+    start: usize,
+    end: usize,
+    mut par: faer::Par<'_>,
+) {
+    let bs = factor.nrows();
+    let rows = qr.nrows() - start;
+    let (panel, mut trailing) = qr.rb_mut().split_at_col_mut(start + bs);
+    let basis = panel.into_const().subrows(start, rows).subcols(start, bs);
+    let mut factor = factor;
+    faer::linalg::householder::upgrade_householder_factor(
+        factor.rb_mut(),
+        basis,
+        bs,
+        1,
+        par.reborrow(),
+    );
+    let target = trailing
+        .rb_mut()
+        .subrows_mut(start, rows)
+        .subcols_mut(0, end - start - bs);
+    // QR applies `H_0` first and `H_(bs-1)` last, so the trailing columns take
+    // `H_(bs-1) ... H_0` -- the adjoint of `I - V T^-1 V^H`, the transpose form faer's own
+    // blocked QR uses.
+    faer::linalg::householder::apply_block_householder_transpose_on_the_left_in_place_with_conj(
+        basis,
+        factor.as_ref(),
+        Conj::Yes,
+        target,
+        par,
+        MemStack::new(mem),
+    );
+}
+
+/// Branch-only #143 prototype: recursively split a panel in halves, applying the left half's
+/// compact-WY factor to the right half before factoring it. Leaves stay four reflectors wide.
+#[cfg(test)]
+const RECURSIVE_PANEL_LEAF: usize = 4;
+
+#[cfg(test)]
+fn compact_factor_panel_recursive<T: FaerScalar>(
+    qr: &mut MatMut<'_, T::Entity>,
+    factor: &mut MatMut<'_, T::Entity>,
+    mem: &mut [MaybeUninit<u8>],
+    start: usize,
+    coeff: &mut impl Push<T>,
+    mut par: faer::Par<'_>,
+) {
+    let bs = factor.nrows();
+    if bs <= RECURSIVE_PANEL_LEAF {
+        compact_factor_panel::<T>(qr, factor, mem, start, bs, coeff, par);
+        return;
+    }
+    let mid = bs / 2;
+    {
+        let mut left = factor.rb_mut().subrows_mut(0, mid).subcols_mut(0, mid);
+        compact_factor_panel_recursive::<T>(qr, &mut left, mem, start, coeff, par.reborrow());
+    }
+    // Preserve the original tau diagonal for the outer upgrade, independent of faer's internals.
+    let mut buf: [T::Entity; (COMPACT_BLOCK_SIZE_CAP / 2).pow(2)] =
+        core::array::from_fn(|_| <T::Entity as faer::traits::ComplexField>::zero_impl());
+    let mut wy = MatMut::from_column_major_slice_mut(&mut buf[..mid * mid], mid, mid);
+    for j in 0..mid {
+        wy[(j, j)] = factor[(j, j)];
+    }
+    compact_apply_panel::<T::Entity>(qr, wy, mem, start, start + bs, par.reborrow());
+    let mut right = factor
+        .rb_mut()
+        .subrows_mut(mid, bs - mid)
+        .subcols_mut(mid, bs - mid);
+    compact_factor_panel_recursive::<T>(qr, &mut right, mem, start + mid, coeff, par);
+}
+
+/// Branch-only #143 prototype: factor the panel in fixed blocks of four reflectors, applying each
+/// completed block to the remaining panel columns through its compact-WY factor.
+#[cfg(test)]
+const BLOCKED_PANEL_LEAF: usize = 4;
+
+#[cfg(test)]
+fn compact_factor_panel_blocked<T: FaerScalar>(
+    qr: &mut MatMut<'_, T::Entity>,
+    factor: &mut MatMut<'_, T::Entity>,
+    mem: &mut [MaybeUninit<u8>],
+    start: usize,
+    coeff: &mut impl Push<T>,
+    mut par: faer::Par<'_>,
+) {
+    let bs = factor.nrows();
+    let mut done = 0;
+    while done < bs {
+        let width = (bs - done).min(BLOCKED_PANEL_LEAF);
+        {
+            let mut leaf = factor
+                .rb_mut()
+                .subrows_mut(done, width)
+                .subcols_mut(done, width);
+            compact_factor_panel::<T>(
+                qr,
+                &mut leaf,
+                mem,
+                start + done,
+                width,
+                coeff,
+                par.reborrow(),
+            );
+        }
+        done += width;
+        if done < bs {
+            let leaf_start = start + done - width;
+            let mut buf: [T::Entity; BLOCKED_PANEL_LEAF * BLOCKED_PANEL_LEAF] =
+                core::array::from_fn(|_| <T::Entity as faer::traits::ComplexField>::zero_impl());
+            let mut wy =
+                MatMut::from_column_major_slice_mut(&mut buf[..width * width], width, width);
+            for j in 0..width {
+                let i = done - width + j;
+                wy[(j, j)] = factor[(i, i)];
+            }
+            compact_apply_panel::<T::Entity>(qr, wy, mem, leaf_start, start + bs, par.reborrow());
+        }
+    }
+}
+
+fn compact_factor_panel_selected<T: FaerScalar>(
+    qr: &mut MatMut<'_, T::Entity>,
+    factor: &mut MatMut<'_, T::Entity>,
+    mem: &mut [MaybeUninit<u8>],
+    start: usize,
+    bs: usize,
+    coeff: &mut impl Push<T>,
+    par: faer::Par<'_>,
+) {
+    #[cfg(test)]
+    match panel_approach() {
+        PanelApproach::Control => compact_factor_panel::<T>(qr, factor, mem, start, bs, coeff, par),
+        PanelApproach::Blocked => {
+            compact_factor_panel_blocked::<T>(qr, factor, mem, start, coeff, par)
+        }
+        PanelApproach::Recursive => {
+            compact_factor_panel_recursive::<T>(qr, factor, mem, start, coeff, par)
+        }
+    }
+    #[cfg(not(test))]
+    compact_factor_panel::<T>(qr, factor, mem, start, bs, coeff, par);
+}
+
 /// Factor one compact `rows x cols` matrix in place, pushing its coefficients.
 fn compact_factor_item<T: FaerScalar>(
     data: &mut [T],
@@ -184,34 +367,21 @@ fn compact_factor_item<T: FaerScalar>(
     let mut start = 0;
     while start < k {
         let bs = block.min(k - start);
-        compact_factor_panel::<T>(&mut qr, factor, mem, start, bs, coeff, par.reborrow());
+        let mut tile = factor.rb_mut().subrows_mut(0, bs).subcols_mut(0, bs);
+        #[cfg(test)]
+        issue143::timed_panel::<T>(&mut qr, &mut tile, mem, start, bs, coeff, par.reborrow());
+        #[cfg(not(test))]
+        compact_factor_panel_selected::<T>(
+            &mut qr,
+            &mut tile,
+            mem,
+            start,
+            bs,
+            coeff,
+            par.reborrow(),
+        );
         if start + bs < cols {
-            // Apply the panel's whole reflector sequence to the trailing columns at once, as the
-            // compact-WY factor of the block. QR applies `H_0` first and `H_(bs-1)` last, so the
-            // trailing columns take `H_(bs-1) ... H_0` -- the adjoint of `I - V T^-1 V^H`, which
-            // is the transpose form faer's own blocked QR uses.
-            let (panel, mut trailing) = qr.rb_mut().split_at_col_mut(start + bs);
-            let basis = panel
-                .into_const()
-                .subrows(start, rows - start)
-                .subcols(start, bs);
-            faer::linalg::householder::upgrade_householder_factor(
-                factor.rb_mut().subrows_mut(0, bs).subcols_mut(0, bs),
-                basis,
-                bs,
-                1,
-                par.reborrow(),
-            );
-            let factor_tile = factor.as_ref().subrows(0, bs).subcols(0, bs);
-            let target = trailing.rb_mut().subrows_mut(start, rows - start);
-            faer::linalg::householder::apply_block_householder_transpose_on_the_left_in_place_with_conj(
-                basis,
-                factor_tile,
-                Conj::Yes,
-                target,
-                par.reborrow(),
-                MemStack::new(mem),
-            );
+            compact_apply_panel::<T::Entity>(&mut qr, tile, mem, start, cols, par.reborrow());
         }
         start += bs;
     }
