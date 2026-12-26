@@ -189,9 +189,9 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "colmat"
-version = "0.37.0"
+version = "0.37.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab37946e336534e5a399dd6936f01ed59bd82b0ec8e63a0c91bb0d6b4aaf4a8d"
+checksum = "d9ee99c851ebcc0628604fcdb54a2697ec07c6ad6ad2fb84405a6800da6af101"
 dependencies = [
  "bytemuck",
  "colmat-traits",
