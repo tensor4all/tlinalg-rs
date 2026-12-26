@@ -71,14 +71,26 @@ HH143_THREADS=4 HH143_REPEATS=5 HH143_BITS="$PWD/coarse-4T.bits" \
   --ignored --exact --nocapture --test-threads=1
 ```
 
-## Cell list
+## Cell list (issue #143 acceptance)
 
 - family: `householder_factor` (`tlinalg::householder::compact_factor`, `Op::HouseholderQr`)
-- shape: `4096x256`, batch 1
-- dtype: `c64`
-- threads / pinned cpus: `1`, `4`, `8`, `11` (5 reps per cell)
-- metrics: panel alone and whole call
-- approaches: `control`, `blocked`, `recursive` (and `coarse` if the patched colmat build is run)
+- shapes: `4096x256` and `1024x256`, batch 1
+- dtypes: `c64` and `f64`
+- threads: `1`, `4`, `8`, `16` (7 reps per cell; one cell per `sbatch --exclusive` job)
+- metrics: panel alone and whole call, residual and orthogonality, and bits vs the same candidate at 1T
+- approaches: `control`, `blocked`, `recursive` (and `coarse` built against the patched colmat)
+
+On evo2, run one cell per `sbatch --exclusive` job, after any jobs already queued
+there, and write results under `~/work/143-panel/` on the host. Build inside its
+own exclusive job (no build or benchmark load outside a job), record host, nproc,
+allocated CPUs and active MHz with every row, and do a dry run first.
+
+`benchmarks/issue143/run_cell.py` runs one cell inside an allocation and writes
+`<key>.json`, `<key>.stdout`, `<key>.stderr`, `<key>.command` and `<key>.bits`
+under `~/work/143-panel/`. It records the effective CPU set, governor/boost,
+MHz before and after, nproc, load and Slurm job id. Compare each cell's `.bits`
+with the same candidate's 1T `.bits` to report whether the bits stay identical
+across thread counts.
 
 ## What the driver prints per cell (recorder parse)
 
