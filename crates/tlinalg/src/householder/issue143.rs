@@ -130,6 +130,7 @@ fn summary(label: &str, samples: &[u128], threads: usize, degree: usize, blocks:
 fn cell<T: TestScalar + FaerScalar>(m: usize, n: usize, threads: usize, repeats: usize) {
     let pool = threadteam::Pool::builder()
         .threads(threads)
+        .acquire_timeout(Duration::from_secs(10))
         .build()
         .unwrap();
     let team = pool.into_team(threads).unwrap();
@@ -208,7 +209,9 @@ fn benchmark() {
         "control" | "coarse" => PanelApproach::Control,
         "blocked" => PanelApproach::Blocked,
         "recursive" => PanelApproach::Recursive,
-        _ => panic!("HH143_APPROACH must be control, blocked, recursive or coarse"),
+        "region" => PanelApproach::Region,
+        "rows" => PanelApproach::Rows,
+        _ => panic!("HH143_APPROACH must be control, blocked, recursive, region, rows or coarse"),
     };
     set_panel_approach(selected);
     let m: usize = var("HH143_ROWS").parse().unwrap();

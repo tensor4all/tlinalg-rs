@@ -170,6 +170,8 @@ fn compact_factor_panel<T: FaerScalar>(
 
 #[cfg(test)]
 mod issue143;
+#[cfg(test)]
+mod region;
 
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -177,6 +179,8 @@ pub(super) enum PanelApproach {
     Control,
     Blocked,
     Recursive,
+    Region,
+    Rows,
 }
 
 #[cfg(test)]
@@ -188,6 +192,8 @@ pub(super) fn set_panel_approach(approach: PanelApproach) {
         PanelApproach::Control => 0,
         PanelApproach::Blocked => 1,
         PanelApproach::Recursive => 2,
+        PanelApproach::Region => 3,
+        PanelApproach::Rows => 4,
     };
     PANEL_APPROACH.store(code, core::sync::atomic::Ordering::Relaxed);
 }
@@ -197,6 +203,8 @@ fn panel_approach() -> PanelApproach {
     match PANEL_APPROACH.load(core::sync::atomic::Ordering::Relaxed) {
         1 => PanelApproach::Blocked,
         2 => PanelApproach::Recursive,
+        3 => PanelApproach::Region,
+        4 => PanelApproach::Rows,
         _ => PanelApproach::Control,
     }
 }
@@ -346,6 +354,21 @@ fn compact_factor_panel_selected<T: FaerScalar>(
         PanelApproach::Recursive => {
             compact_factor_panel_recursive::<T>(qr, factor, mem, start, coeff, par)
         }
+        approach @ (PanelApproach::Region | PanelApproach::Rows) => match par {
+            // A slab must hold the panel's triangle; shorter panels keep the present route.
+            faer::Par::Team(team)
+                if team.size().get() > 1
+                    && bs > 1
+                    && (qr.nrows() - start) / team.size().get() >= bs + 8 =>
+            {
+                if approach == PanelApproach::Region {
+                    region::columns::<T>(qr, factor, start, bs, coeff, team)
+                } else {
+                    region::rows::<T>(qr, factor, start, bs, coeff, team)
+                }
+            }
+            par => compact_factor_panel::<T>(qr, factor, mem, start, bs, coeff, par),
+        },
     }
     #[cfg(not(test))]
     compact_factor_panel::<T>(qr, factor, mem, start, bs, coeff, par);
