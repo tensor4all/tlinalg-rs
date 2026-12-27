@@ -117,7 +117,7 @@ fn assert_as_accurate<T: TestScalar + FaerScalar>(
 /// four): row slabs for the tall ones, column ownership for the short ones, the present code for
 /// the shares below 48 rows, and factorizations that pass from one to the next as they shrink.
 const SHAPES: [(usize, usize, usize); 8] = [
-    (1601, 37, 4), // row slabs, uneven, a partial last panel
+    (1201, 37, 3), // row slabs, uneven, a partial last panel
     (331, 40, 3),  // column ownership (f32, f64), row slabs (c32, c64), uneven
     (815, 48, 2),  // crosses the limit between panels in the real types
     (163, 160, 3), // `n` close to `m`: ends below 48 rows a thread
@@ -161,8 +161,13 @@ fn nested_teams_factor_every_item() {
     let split = BatchPolicy::new(BatchStrategy::Split {
         lanes: NonZeroUsize::new(2).unwrap(),
     });
-    let exec = &mut Exec::from_token(team.exec(4), None, split);
-    check(&factor(&a, (rows, cols, batch), exec), 0, batch, "split");
+    // The call's token ends with the statement: a team lends one token at a time.
+    let got = factor(
+        &a,
+        (rows, cols, batch),
+        &mut Exec::from_token(team.exec(4), None, split),
+    );
+    check(&got, 0, batch, "split");
 
     team.exec(4).fork(2, |lane, child| {
         let half = &a[lane * 2 * rows * cols..(lane + 1) * 2 * rows * cols];

@@ -241,8 +241,8 @@ const APPLY_SCRATCH: usize = 512;
 /// Cyclic column ownership with one reflector of look-ahead.
 ///
 /// Column `c` belongs to participant `c % size`, which applies every reflector to it in order and
-/// then forms reflector `c`. Reflector `j` is published by barrier `j`; between barriers `j` and
-/// `j + 1` its owner has already moved on to nothing but its own columns, so nobody writes it again.
+/// then forms reflector `c`. Barrier `j` publishes reflector `j`, which nobody writes afterwards:
+/// between barriers `j` and `j + 1` a participant writes only its own columns after `j`.
 fn region<T: FaerScalar>(
     qr: &mut MatMut<'_, T::Entity>,
     factor: &mut MatMut<'_, T::Entity>,

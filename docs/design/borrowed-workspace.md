@@ -112,7 +112,7 @@ The per-lane live scratch that moved into the borrowed region, family by family:
 | lu (solve) | the factor scratch, plus the solve `MemStack` |
 | full_piv_lu | `Mat` work matrix, four `usize` permutations, faer `MemStack` (factor and solve; the truncated factor uses the same scratch) |
 | qr / qr_positive / rank_revealing_qr | `Mat` work, `Mat` block coefficients, permutation vectors, factor/apply `MemStack`s (`qr_positive` uses the same scratch) |
-| householder compact / apply | `Mat` compact-WY factor, apply `MemStack` |
+| householder compact / apply | `Mat` compact-WY factor, apply `MemStack`; compact factor on a team: one row-slab record per thread |
 | eigh | `Diag` values, faer `MemStack` |
 | eig | real: `Mat`, two `Diag`, `MemStack`; complex: `Mat`, `Diag`, `MemStack` |
 | svd / svd_values | `Mat` V, `Diag` S, `MemStack` (the max of the default/fallback requests), the check pair when vectors are computed |
