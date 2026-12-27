@@ -205,7 +205,7 @@ pub(super) fn rows<T: FaerScalar>(
             }
         };
         publish_norm(0);
-        for j in 0..bs {
+        for (j, tau_slot) in taus_ref.iter().enumerate().take(bs) {
             if p.barrier().is_err() {
                 return;
             }
@@ -223,23 +223,23 @@ pub(super) fn rows<T: FaerScalar>(
                 let scaled = tail * m::abs(&inv);
                 let tau = half * (one + scaled * scaled);
                 let mut own = unsafe { a.view_mut(first, j, hi - first, 1) }.col_mut(0);
-                faer::zip!(own.rb_mut()).for_each(|faer::unzip!(x)| *x = *x * inv);
+                faer::zip!(own.rb_mut()).for_each(|faer::unzip!(x)| *x *= inv);
                 if me == 0 {
                     unsafe {
                         a.view_mut(j, j, 1, 1)[(0, 0)] = -signed;
-                        taus_ref[j].set(tau);
+                        tau_slot.set(tau);
                     }
                 }
                 tau
             } else {
                 // Zero, tiny, huge or non-finite columns: faer's own guarded construction.
                 if me == 0 {
-                    unsafe { taus_ref[j].set(make::<T>(a, len, j)) };
+                    unsafe { tau_slot.set(make::<T>(a, len, j)) };
                 }
                 if p.barrier().is_err() {
                     return;
                 }
-                unsafe { taus_ref[j].get() }
+                unsafe { tau_slot.get() }
             };
             let targets = bs - j - 1;
             if targets == 0 {
@@ -260,7 +260,7 @@ pub(super) fn rows<T: FaerScalar>(
             if me == 0 {
                 let top = unsafe { a.view(j, j + 1, 1, targets) };
                 for (c, dot) in own[..targets].iter_mut().enumerate() {
-                    *dot = *dot + top[(0, c)];
+                    *dot += top[(0, c)];
                 }
             }
             unsafe { dots[me].set(own) };
@@ -278,7 +278,7 @@ pub(super) fn rows<T: FaerScalar>(
             if me == 0 {
                 let mut top = unsafe { a.view_mut(j, j + 1, 1, targets) };
                 for (c, k) in k[..targets].iter().enumerate() {
-                    top[(0, c)] = top[(0, c)] + *k;
+                    top[(0, c)] += *k;
                 }
             }
             matmul_with_conj(

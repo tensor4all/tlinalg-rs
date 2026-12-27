@@ -48,7 +48,7 @@ def main():
     ap.add_argument('--binary', type=Path, required=True)
     ap.add_argument('--repo', type=Path, required=True)
     ap.add_argument('--approach', required=True,
-                    choices=['control', 'blocked', 'recursive', 'coarse'])
+                    choices=['control', 'blocked', 'recursive', 'coarse', 'region', 'rows'])
     ap.add_argument('--rows', type=int, required=True)
     ap.add_argument('--cols', type=int, default=256)
     ap.add_argument('--dtype', required=True, choices=['c64', 'f64'])

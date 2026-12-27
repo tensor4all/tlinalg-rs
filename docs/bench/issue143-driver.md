@@ -23,6 +23,13 @@ Branch-only prototype for the bench lead. Do not merge; no public API change.
   half's compact-WY factor to the right half before factoring it.
 - `coarse` — control tlinalg panel built against a locally patched colmat that limits the
   rank-one generic block-apply region to at least four target columns per task (see below).
+- `region` — one `TeamExec::run_with` section per panel, columns owned cyclically, the owner of the
+  next column forms its reflector ahead; one barrier per reflector. The panel's bits do not depend
+  on the team size.
+- `rows` — one section per panel, fixed row slabs; the norm and the inner products are reduced over
+  the team, two barriers per reflector. Panels too short for one triangle per slab use `control`.
+
+`region` and `rows` use the panel's whole team unconditionally: no cost gate chooses the width yet.
 
 ## Build and run one cell
 
