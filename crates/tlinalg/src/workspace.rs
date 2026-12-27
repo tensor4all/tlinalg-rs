@@ -78,6 +78,15 @@ pub(crate) fn zeros<'w, T: Clone>(
     len: usize,
     zero: &T,
 ) -> (&'w mut [T], &'w mut MemStack) {
+    filled(stack, len, || zero.clone())
+}
+
+/// A `len`-element buffer with every element set to a fresh `value()`; none of them is dropped.
+pub(crate) fn filled<T>(
+    stack: &mut MemStack,
+    len: usize,
+    mut value: impl FnMut() -> T,
+) -> (&mut [T], &mut MemStack) {
     if len == 0 {
         // `MemStack::make_uninit` may reject a zero-length allocation on a misaligned empty buffer,
         // so an empty buffer never touches the stack.
@@ -85,11 +94,11 @@ pub(crate) fn zeros<'w, T: Clone>(
     }
     let (slots, rest) = stack.make_uninit::<T>(len);
     for slot in slots.iter_mut() {
-        slot.write(zero.clone());
+        slot.write(value());
     }
     let count = slots.len();
     let ptr = slots.as_mut_ptr().cast::<T>();
-    // SAFETY: every element was just written with `zero`, and the `MaybeUninit<T>` array has the
+    // SAFETY: every element was just written, and the `MaybeUninit<T>` array has the
     // same layout as `[T]`.
     (unsafe { core::slice::from_raw_parts_mut(ptr, count) }, rest)
 }
