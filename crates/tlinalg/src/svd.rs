@@ -37,7 +37,7 @@ use faer::{MatMut, MatRef};
 
 use strided_view::RawStridedRef;
 
-use crate::batch::{self, fixed_out, BatchedRef, FixedOut, Push, Sink, Slot, VecOut};
+use crate::batch::{self, BatchedRef, FixedOut, Push, Sink, Slot, VecOut};
 use crate::estimate::{Estimate, Rates};
 use crate::scalar::ScalarEntity;
 use crate::util::{checked_product, push_identity, weighted_muladds};
@@ -576,11 +576,70 @@ pub fn svd_workspace<T: FaerScalar>(
 ///
 /// [`Error::InvalidArgument`] when `input` has rank below 2 or an output length does not match,
 /// [`crate::Error::InsufficientWorkspace`] for a short workspace, and [`Error::NonConvergence`] for
-/// the lowest-indexed item faer fails to converge on.
+/// the lowest-indexed item faer fails to converge on. A short workspace is reported before anything
+/// is written; after [`Error::NonConvergence`] the output contents are unspecified (items already
+/// run stay written).
 pub fn svd_values_into<T: FaerScalar>(
     op: Op,
     input: RawStridedRef<'_, T>,
     s: &mut [MaybeUninit<<T as ScalarEntity>::Real>],
+    workspace: &mut [MaybeUninit<u8>],
+    exec: &mut Exec<'_>,
+) -> Result<()> {
+    svd_values_slots(op, input, s, workspace, exec)
+}
+
+/// Singular values of every matrix of a batch, without the vectors, into caller-owned, initialised
+/// storage.
+///
+/// The same call as [`svd_values_into`] with the output initialised (`s` as
+/// `&mut [<T as ScalarEntity>::Real]`, the real type also for complex input): same lengths,
+/// workspace, token, checks and error order. `s` is overwritten — its contents on entry are never
+/// read — and every element is written on success.
+///
+/// # Errors
+///
+/// As [`svd_values_into`]: [`Error::InvalidArgument`] when `input` has rank below 2 or an output
+/// length does not match, [`crate::Error::InsufficientWorkspace`] for a short workspace, and
+/// [`Error::NonConvergence`] for the lowest-indexed item faer fails to converge on. Every argument
+/// error and a short workspace are reported before anything is written, so `s` is untouched; after
+/// [`Error::NonConvergence`] its contents are unspecified (items already run stay written).
+///
+/// # Examples
+///
+/// ```
+/// use strided_view::RawStridedRef;
+/// use tcontract_exec::Exec;
+/// use tlinalg::{svd::{svd_values_into_init, svd_values_workspace}, Op};
+///
+/// let a = [3.0_f64, 0.0, 0.0, 1.0];
+/// let mut exec = Exec::serial();
+/// let mut workspace = vec![
+///     core::mem::MaybeUninit::uninit();
+///     svd_values_workspace::<f64>(2, 2, 1, &exec).unwrap()
+/// ];
+/// let mut s = [f64::NAN; 2];
+/// svd_values_into_init(
+///     Op::SvdValues, RawStridedRef::new(&a, &[2, 2], &[1, 2], 0).unwrap(),
+///     &mut s, &mut workspace, &mut exec,
+/// ).unwrap();
+/// assert_eq!(s, [3.0, 1.0]);
+/// ```
+pub fn svd_values_into_init<T: FaerScalar>(
+    op: Op,
+    input: RawStridedRef<'_, T>,
+    s: &mut [<T as ScalarEntity>::Real],
+    workspace: &mut [MaybeUninit<u8>],
+    exec: &mut Exec<'_>,
+) -> Result<()> {
+    svd_values_slots(op, input, s, workspace, exec)
+}
+
+/// The body of [`svd_values_into`] and [`svd_values_into_init`], generic over the output slot type.
+fn svd_values_slots<T: FaerScalar, R: Slot<<T as ScalarEntity>::Real>>(
+    op: Op,
+    input: RawStridedRef<'_, T>,
+    s: &mut [R],
     workspace: &mut [MaybeUninit<u8>],
     exec: &mut Exec<'_>,
 ) -> Result<()> {
@@ -603,7 +662,11 @@ pub fn svd_values_into<T: FaerScalar>(
         input.batch(),
         exec,
         item_work,
-        &mut (fixed_out(s, m.min(n), "singular values"),),
+        &mut (FixedOut::<<T as ScalarEntity>::Real, R>::new(
+            s,
+            m.min(n),
+            "singular values",
+        ),),
         batch::ScratchArena::new(workspace, per_lane),
         |par, stack| {
             SvdScratch::<T::Entity>::new(m, n, ComputeSvdVectors::No, par, MemStack::new(stack))
