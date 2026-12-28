@@ -16,7 +16,7 @@
 //! panic is raised again on the caller, whose team stays usable.
 
 use core::cell::UnsafeCell;
-use core::mem::MaybeUninit;
+use core::mem::{size_of, MaybeUninit};
 
 use faer::dyn_stack::MemStack;
 use faer::linalg::matmul::matmul_with_conj;
@@ -27,22 +27,24 @@ use threadteam::{Participant, TeamExec};
 
 use super::{compact_factor_panel, COMPACT_BLOCK_SIZE_CAP as CAP};
 use crate::batch::Push;
-use crate::util::weighted_muladds;
 use crate::FaerScalar;
 
-/// Below this many rows per thread a panel keeps one region per reflector: no shorter share has
-/// been measured to win. It also leaves slab 0 of [`rows`] room for the panel's triangle.
-const MIN_ROWS_PER_THREAD: usize = 48;
+/// Below this many rows per thread a panel keeps one region per reflector. It is the shortest share
+/// at which the grid behind [`TALL_REALS_PER_THREAD`] ran [`region`], which took 0.47 to 0.78 of the
+/// present code's panel time on 512x256 at 8 and 16 threads (64 rows per thread down to 24, and the
+/// present code below). It also leaves slab 0 of [`rows`] room for the panel's triangle.
+const MIN_ROWS_PER_THREAD: usize = 24;
 const _: () = assert!(MIN_ROWS_PER_THREAD >= CAP + SLAB_ALIGN);
 
-/// The work per thread, in weighted multiply-adds per panel column (a complex entry counts four),
-/// from which a panel is tall: [`rows`] at or above it, [`region`] below.
+/// The real numbers per thread in one panel column (a complex entry counts two) from which a panel
+/// is tall: [`rows`] at or above it, [`region`] below.
 ///
-/// PROVISIONAL. The evo2 rows of tensor4all/tlinalg-benchmark#66 (4096x256 and 1024x256, f64 and
-/// c64, 4, 8 and 16 threads) put it between 256 and 512: `rows` wins every cell at 512 and above,
-/// `region` every cell at 128 and below, and the cells at 256 disagree. The grid of
-/// tensor4all/tlinalg-rs#143 fixes it.
-const TALL_WORK_PER_THREAD: f64 = 384.0;
+/// Set from the 60 evo2 cells of tensor4all/tlinalg-benchmark#67 (`p293.5-hh143-next-grid`: f64 and
+/// c64, 512 to 8192 rows, 4, 8 and 16 threads). The faster way changes at 190 to 350 rows per thread
+/// in f64 and at 70 to 200 in c64, by thread count, so an entry's size places the change better than
+/// its multiply-adds do. 240 has the smallest worst loss against the faster way: 11 % of the panel
+/// time, at f64 1024x64 on 4 threads. f32 and c32 were not measured and use the same limit.
+const TALL_REALS_PER_THREAD: usize = 240;
 
 /// Slab boundaries fall on multiples of this many rows.
 const SLAB_ALIGN: usize = 8;
@@ -61,9 +63,10 @@ enum Way {
 /// The one place that chooses how a `len x bs` panel runs on `threads` threads.
 fn choose<T: FaerScalar>(len: usize, bs: usize, threads: usize) -> Way {
     let share = len / threads.max(1);
+    let reals = size_of::<T::Entity>() / size_of::<T::Real>();
     if threads < 2 || bs < 2 || share < MIN_ROWS_PER_THREAD {
         Way::Reflectors
-    } else if weighted_muladds::<T>(share as f64) >= TALL_WORK_PER_THREAD {
+    } else if share * reals >= TALL_REALS_PER_THREAD {
         Way::Rows
     } else {
         Way::Region

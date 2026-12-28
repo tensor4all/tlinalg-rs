@@ -113,14 +113,14 @@ fn assert_as_accurate<T: TestScalar + FaerScalar>(
     );
 }
 
-/// `(rows, cols, threads)`. With 384 units of work per thread as the limit (a complex row counts
-/// four): row slabs for the tall ones, column ownership for the short ones, the present code for
-/// the shares below 48 rows, and factorizations that pass from one to the next as they shrink.
+/// `(rows, cols, threads)`. With 240 real numbers per thread as the limit (a complex row counts
+/// two): row slabs for the tall ones, column ownership for the short ones, the present code for
+/// the shares below 24 rows, and factorizations that pass from one to the next as they shrink.
 const SHAPES: [(usize, usize, usize); 8] = [
     (1201, 37, 3), // row slabs, uneven, a partial last panel
-    (331, 40, 3),  // column ownership (f32, f64), row slabs (c32, c64), uneven
-    (815, 48, 2),  // crosses the limit between panels in the real types
-    (163, 160, 3), // `n` close to `m`: ends below 48 rows a thread
+    (401, 40, 3),  // column ownership (f32, f64), row slabs (c32, c64), uneven
+    (495, 48, 2),  // crosses the limit between panels in the real types
+    (163, 160, 3), // `n` close to `m`: ends below 24 rows a thread
     (150, 150, 2), // square
     (1000, 3, 4),  // fewer columns than threads
     (3, 900, 4),   // fewer rows than threads

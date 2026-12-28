@@ -202,27 +202,45 @@ fn a_panic_leaves_the_team_usable() {
     }
 }
 
-/// The rule at the shapes tensor4all/tlinalg-benchmark#66 measured on evo2: the faster way in every
-/// cell but f64 4096x256 at 16 threads, which sits at 256 units of work per thread like two cells
-/// that prefer `region`.
+/// The rule at the middle panel of every cell tensor4all/tlinalg-benchmark#67 measured on evo2. The
+/// faster way is `rows` up to some thread count and `region` above it, so each shape lists at how
+/// many of 4, 8 and 16 threads `rows` was faster, for f64 and c64.
 #[test]
 fn the_choice_follows_the_measured_cells() {
-    for threads in [4, 8, 16] {
-        let f64_ways = [4096, 1024].map(|len| choose::<f64>(len, CAP, threads));
-        let c64_ways = [4096, 1024].map(|len| choose::<Complex64>(len, CAP, threads));
-        let tall = if threads == 16 {
-            Way::Region
-        } else {
-            Way::Rows
-        };
-        assert_eq!(f64_ways, [tall, Way::Region], "{threads}");
-        let short = if threads == 16 {
-            Way::Region
-        } else {
-            Way::Rows
-        };
-        assert_eq!(c64_ways, [Way::Rows, short], "{threads}");
+    const CELLS: [(usize, usize, [usize; 2]); 10] = [
+        (512, 256, [0, 0]),
+        (1024, 64, [0, 2]),
+        (1024, 256, [0, 2]),
+        (1536, 256, [1, 2]),
+        (2048, 64, [2, 3]),
+        (2048, 256, [2, 3]),
+        (3072, 256, [2, 3]),
+        (4096, 64, [3, 3]),
+        (4096, 256, [3, 3]),
+        (8192, 256, [3, 3]),
+    ];
+    let mut slower = Vec::new();
+    for (rows, cols, faster) in CELLS {
+        let len = rows - (cols - CAP) / 2;
+        for (i, threads) in [4, 8, 16].into_iter().enumerate() {
+            let ways = [
+                choose::<f64>(len, CAP, threads),
+                choose::<Complex64>(len, CAP, threads),
+            ];
+            for (dtype, way) in ways.into_iter().enumerate() {
+                let want = if i < faster[dtype] {
+                    Way::Rows
+                } else {
+                    Way::Region
+                };
+                if way != want {
+                    slower.push((rows, cols, threads, ["f64", "c64"][dtype]));
+                }
+            }
+        }
     }
+    // The two cells next to the limit on its wrong side, both within 11 % of the faster way.
+    assert_eq!(slower, [(1024, 64, 4, "f64"), (1024, 256, 8, "c64")]);
 }
 
 /// One thread, one column, and shares nobody measured keep the present code, and `rows` is never

@@ -6,12 +6,12 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 
 `householder::compact_factor*` on a team factors each reflector panel in one parallel region instead
 of one per reflector (#143). A tall panel is split into fixed row slabs, a short one into columns;
-the work per thread chooses. One thread, a token without a team, and panels with fewer than 48 rows
-per thread keep the previous code. No signature or convention changes. As before, the last bits of
-the result may differ with the thread count; they also differ from 0.17.1 on a team. A team of two
-or more makes `compact_factor_workspace` return more bytes (one slab record per thread), so query it
-with the token of the call, as its contract already asks. `qr` and `rank_revealing_qr` do not reach
-this panel and are unchanged.
+the column length per thread chooses. One thread, a token without a team, and panels with fewer than
+24 rows per thread keep the previous code. No signature or convention changes. As before, the last
+bits of the result may differ with the thread count; they also differ from 0.17.1 on a team. A team
+of two or more makes `compact_factor_workspace` return more bytes (one slab record per thread), so
+query it with the token of the call, as its contract already asks. `qr` and `rank_revealing_qr` do
+not reach this panel and are unchanged.
 
 ## tlinalg 0.17.1
 
