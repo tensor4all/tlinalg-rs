@@ -29,9 +29,11 @@ use faer::{Conj, MatMut, MatRef};
 use crate::batch::{self, in_place, FixedOut, Push, Slot, VecOut};
 use crate::scalar::ScalarEntity;
 use crate::util::{checked_product, invalid, weighted_muladds};
-use crate::workspace::{bytes, faer_req, lane_requirement, total_of, zeros};
+use crate::workspace::{bytes, faer_req, filled, lane_requirement, total_of, zeros};
 use crate::{Error, FaerScalar, Op, Result};
 use tcontract_exec::Exec;
+
+mod panel;
 
 /// The faer entity one, the implicit head of every stored reflector.
 fn head_one<T: FaerScalar>() -> T::Entity {
@@ -71,6 +73,8 @@ fn compact_block_size<E: faer::traits::ComplexField>(rows: usize, cols: usize) -
 struct CompactFactorScratch<'w, E: faer::traits::ComplexField> {
     factor: MatMut<'w, E>,
     mem: &'w mut [MaybeUninit<u8>],
+    /// What the participants of a row-slab panel publish to each other; empty without a team.
+    slabs: &'w mut [panel::Slab<E>],
 }
 
 /// faer's trailing-update scratch for a `rows x cols` matrix blocked by [`compact_block_size`].
@@ -89,29 +93,39 @@ fn compact_mem_req<E: faer::traits::ComplexField>(rows: usize, cols: usize) -> S
     )
 }
 
-/// One lane's complete requirement for [`compact_factor`]: the block compact-WY factor and faer's
-/// trailing-update scratch.
-fn compact_req<E: faer::traits::ComplexField>(rows: usize, cols: usize) -> StackReq {
+/// One lane's complete requirement for [`compact_factor`]: the block compact-WY factor, faer's
+/// trailing-update scratch and one [`panel::Slab`] per thread of the lane's team.
+fn compact_req<E: faer::traits::ComplexField>(
+    rows: usize,
+    cols: usize,
+    par: faer::ParShape,
+) -> StackReq {
     let block = compact_block_size::<E>(rows, cols);
-    StackReq::new::<E>(block * block).and(faer_req(compact_mem_req::<E>(rows, cols)))
+    StackReq::new::<E>(block * block)
+        .and(faer_req(compact_mem_req::<E>(rows, cols)))
+        .and(StackReq::new::<panel::Slab<E>>(panel::slab_count(
+            par, block,
+        )))
 }
 
 impl<'w, E: faer::traits::ComplexField> CompactFactorScratch<'w, E> {
     /// Carve the lane's storage for a `rows x cols` matrix from its borrowed workspace chunk.
-    fn new(rows: usize, cols: usize, stack: &'w mut MemStack) -> Self {
+    fn new(rows: usize, cols: usize, par: faer::ParShape, stack: &'w mut MemStack) -> Self {
         let block = compact_block_size::<E>(rows, cols);
         let (factor, stack) = zeros::<E>(
             stack,
             block * block,
             &<E as faer::traits::ComplexField>::zero_impl(),
         );
-        let (mem, _) = bytes(
+        let (mem, stack) = bytes(
             stack,
             compact_mem_req::<E>(rows, cols).unaligned_bytes_required(),
         );
+        let (slabs, _) = filled(stack, panel::slab_count(par, block), panel::Slab::new);
         Self {
             factor: MatMut::from_column_major_slice_mut(factor, block, block),
             mem,
+            slabs,
         }
     }
 }
@@ -177,14 +191,23 @@ fn compact_factor_item<T: FaerScalar>(
     scratch: &mut CompactFactorScratch<'_, T::Entity>,
     mut par: faer::Par<'_>,
 ) {
-    let CompactFactorScratch { factor, mem } = scratch;
+    let CompactFactorScratch { factor, mem, slabs } = scratch;
     let block = factor.nrows();
     let k = rows.min(cols);
     let mut qr = MatMut::from_column_major_slice_mut(T::entity_slice_mut(data), rows, cols);
     let mut start = 0;
     while start < k {
         let bs = block.min(k - start);
-        compact_factor_panel::<T>(&mut qr, factor, mem, start, bs, coeff, par.reborrow());
+        panel::factor_panel::<T>(
+            &mut qr,
+            factor,
+            mem,
+            slabs,
+            start,
+            bs,
+            coeff,
+            par.reborrow(),
+        );
         if start + bs < cols {
             // Apply the panel's whole reflector sequence to the trailing columns at once, as the
             // compact-WY factor of the block. QR applies `H_0` first and `H_(bs-1)` last, so the
@@ -279,7 +302,7 @@ fn compact_factor_bytes<T: FaerScalar>(
         batch,
         work::<T>(rows, cols),
         || check_shape::<T::Entity>(op, rows, cols),
-        |_| compact_req::<T::Entity>(rows, cols),
+        |par| compact_req::<T::Entity>(rows, cols, par),
     )?;
     match requirement {
         None => Ok(0),
@@ -299,9 +322,8 @@ pub fn compact_factor_workspace<T: FaerScalar>(
     batch: usize,
     exec: &Exec<'_>,
 ) -> Result<usize> {
-    // The compact-Householder scratch depends on the shape only: faer's sequence-apply request
-    // takes no parallelism token, so the per-lane size is width-independent (the total still
-    // scales with the resolved lane count).
+    // faer's apply request takes no parallelism token; the width enters through the row-slab
+    // panel, whose participants publish their partial results in the lane's workspace.
     compact_factor_bytes::<T>(Op::HouseholderQr, rows, cols, batch, exec)
 }
 
@@ -401,7 +423,7 @@ fn compact_factor_slots<T: FaerScalar, S: Slot<T>>(
         batch,
         item_muladds,
         || check_shape::<T::Entity>(op, rows, cols),
-        |_| compact_req::<T::Entity>(rows, cols),
+        |par| compact_req::<T::Entity>(rows, cols, par),
     )?;
     let (lanes, per_lane) = requirement.unwrap_or((1, 0));
     batch::check_workspace(op, workspace, per_lane, lanes)?;
@@ -415,7 +437,7 @@ fn compact_factor_slots<T: FaerScalar, S: Slot<T>>(
             FixedOut::<T, S>::new(coeff, rows.min(cols), "coefficients"),
         ),
         batch::ScratchArena::new(workspace, per_lane),
-        |_par, stack| CompactFactorScratch::<T::Entity>::new(rows, cols, MemStack::new(stack)),
+        |par, stack| CompactFactorScratch::<T::Entity>::new(rows, cols, par, MemStack::new(stack)),
         |_index, (data, coeff), scratch, par| {
             compact_factor_item::<T>(data, rows, cols, coeff, scratch, par);
             Ok(())

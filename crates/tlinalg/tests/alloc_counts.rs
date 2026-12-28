@@ -1339,6 +1339,41 @@ fn the_pool_route_adds_a_constant() {
     );
 }
 
+/// A panel factored in one team section keeps what its participants publish in the borrowed
+/// workspace, so it allocates on no thread: row slabs at 1601 rows, column ownership at 331. One
+/// panel wide, so faer's own blocked update never runs.
+#[test]
+fn a_team_panel_allocates_nothing() {
+    let _guard = serialised();
+    let threads = 4;
+    let team = threadteam::Pool::builder()
+        .threads(threads)
+        .acquire_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap()
+        .into_team(threads)
+        .unwrap_or_else(|_| panic!("an idle pool"));
+    let policy = BatchPolicy::new(BatchStrategy::Inner);
+    let mut exec = Exec::from_token(team.exec(threads), None, policy);
+    let cols = 8;
+    for rows in [1601, 331] {
+        let a = tlinalg_testkit::matrix::<f64>(rows, cols, 1);
+        let bytes = compact_factor_workspace::<f64>(rows, cols, 1, &exec).unwrap();
+        let mut workspace = vec![MaybeUninit::<u8>::uninit(); bytes];
+        let mut coeff = vec![MaybeUninit::<f64>::uninit(); cols];
+        let mut state = a.clone();
+        let mut call = || {
+            state.copy_from_slice(&a);
+            let (op, ws) = (Op::HouseholderQr, &mut workspace);
+            compact_factor_into(op, rows, cols, 1, &mut state, &mut coeff, ws, &mut exec).unwrap();
+        };
+        (0..3).for_each(|_| call());
+        // The minimum of three rounds, as in `the_pool_route_adds_a_constant`.
+        let count = (0..3).map(|_| allocations_all_threads(&mut call)).min();
+        assert_eq!(count, Some(0), "{rows} rows");
+    }
+}
+
 /// The refusal is a typed error and precedes every output write, on each output flavour: fresh
 /// (`MaybeUninit`) buffers, a strided caller-owned destination, and an in-place caller buffer.
 #[test]
