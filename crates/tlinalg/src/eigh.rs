@@ -8,8 +8,9 @@
 //!
 //! # Borrowed workspace
 //!
-//! [`eigh_workspace`] reports the bytes a call needs and [`eigh_into`]/[`eigh_values_into`] run it
-//! from caller-owned storage; [`eigh`]/[`eigh_values`] are the `Vec` wrappers.
+//! [`eigh_workspace`] reports the bytes a call needs and
+//! [`eigh_into`]/[`eigh_into_init`]/[`eigh_values_into`]/[`eigh_values_into_init`] run it from
+//! caller-owned storage; [`eigh`]/[`eigh_values`] are the `Vec` wrappers.
 
 use core::mem::MaybeUninit;
 
@@ -19,7 +20,7 @@ use faer::linalg::evd::ComputeEigenvectors;
 use faer::{MatMut, MatRef};
 use strided_view::RawStridedRef;
 
-use crate::batch::{self, fixed_out, BatchedRef, FixedOut, Slot, VecOut};
+use crate::batch::{self, BatchedRef, FixedOut, Slot, VecOut};
 use crate::estimate::{Estimate, Rates};
 use crate::scalar::ScalarEntity;
 use crate::util::{checked_product, weighted_muladds};
@@ -260,11 +261,72 @@ fn eigh_bytes<T: FaerScalar>(
 ///
 /// [`Error::InvalidArgument`] when `input` is not a batch of square matrices or an output length
 /// does not match, [`crate::Error::InsufficientWorkspace`] for a short workspace, and
-/// [`Error::NonConvergence`] for the lowest-indexed item faer fails to converge on.
+/// [`Error::NonConvergence`] for the lowest-indexed item faer fails to converge on. A short
+/// workspace is reported before anything is written; after [`Error::NonConvergence`] the output
+/// contents are unspecified (items already run stay written).
 pub fn eigh_values_into<T: FaerScalar>(
     op: Op,
     input: RawStridedRef<'_, T>,
     values: &mut [MaybeUninit<<T as ScalarEntity>::Real>],
+    workspace: &mut [MaybeUninit<u8>],
+    exec: &mut Exec<'_>,
+) -> Result<()> {
+    eigh_values_slots(op, input, values, workspace, exec)
+}
+
+/// Eigenvalues of every `n x n` Hermitian matrix of a batch, without the vectors, into
+/// caller-owned, initialised storage.
+///
+/// The same call as [`eigh_values_into`] with the output initialised (`values` as
+/// `&mut [<T as ScalarEntity>::Real]`, the real type also for complex input): same lengths,
+/// workspace, token, checks and error order. `values` is overwritten — its contents on entry are
+/// never read — and every element is written on success.
+///
+/// # Errors
+///
+/// As [`eigh_values_into`]: [`Error::InvalidArgument`] when `input` is not a batch of square
+/// matrices or an output length does not match, [`crate::Error::InsufficientWorkspace`] for a short
+/// workspace, and [`Error::NonConvergence`] for the lowest-indexed item faer fails to converge on.
+/// Every argument error and a short workspace are reported before anything is written, so `values`
+/// is untouched; after [`Error::NonConvergence`] its contents are unspecified (items already run
+/// stay written).
+///
+/// # Examples
+///
+/// ```
+/// use strided_view::RawStridedRef;
+/// use tcontract_exec::Exec;
+/// use tlinalg::{eigh::{eigh_values_into_init, eigh_values_workspace}, Op};
+///
+/// let a = [2.0_f64, 0.0, 0.0, 1.0];
+/// let mut exec = Exec::serial();
+/// let mut workspace = vec![
+///     core::mem::MaybeUninit::uninit();
+///     eigh_values_workspace::<f64>(2, 1, &exec).unwrap()
+/// ];
+/// let mut values = [f64::NAN; 2];
+/// eigh_values_into_init(
+///     Op::EighValues, RawStridedRef::new(&a, &[2, 2], &[1, 2], 0).unwrap(),
+///     &mut values, &mut workspace, &mut exec,
+/// ).unwrap();
+/// assert_eq!(values, [1.0, 2.0]);
+/// ```
+pub fn eigh_values_into_init<T: FaerScalar>(
+    op: Op,
+    input: RawStridedRef<'_, T>,
+    values: &mut [<T as ScalarEntity>::Real],
+    workspace: &mut [MaybeUninit<u8>],
+    exec: &mut Exec<'_>,
+) -> Result<()> {
+    eigh_values_slots(op, input, values, workspace, exec)
+}
+
+/// The body of [`eigh_values_into`] and [`eigh_values_into_init`], generic over the output slot
+/// type.
+fn eigh_values_slots<T: FaerScalar, R: Slot<<T as ScalarEntity>::Real>>(
+    op: Op,
+    input: RawStridedRef<'_, T>,
+    values: &mut [R],
     workspace: &mut [MaybeUninit<u8>],
     exec: &mut Exec<'_>,
 ) -> Result<()> {
@@ -286,7 +348,11 @@ pub fn eigh_values_into<T: FaerScalar>(
         input.batch(),
         exec,
         item_work,
-        &mut (fixed_out(values, n, "eigenvalues"),),
+        &mut (FixedOut::<<T as ScalarEntity>::Real, R>::new(
+            values,
+            n,
+            "eigenvalues",
+        ),),
         batch::ScratchArena::new(workspace, per_lane),
         |par, stack| {
             EighScratch::<T::Entity>::new(n, ComputeEigenvectors::No, par, MemStack::new(stack))

@@ -7,11 +7,17 @@ use core::mem::MaybeUninit;
 use num_complex::{Complex32, Complex64};
 use strided_view::RawStridedRef;
 use tcontract_exec::Exec;
-use tlinalg::eigh::{eigh, eigh_into, eigh_into_init, eigh_workspace};
+use tlinalg::eigh::{
+    eigh, eigh_into, eigh_into_init, eigh_values, eigh_values_into, eigh_values_into_init,
+    eigh_values_workspace, eigh_workspace,
+};
 use tlinalg::qr::{
     qr, qr_into, qr_into_init, qr_positive, qr_positive_into, qr_positive_into_init, qr_workspace,
 };
-use tlinalg::svd::{svd, svd_into, svd_into_init, svd_workspace};
+use tlinalg::svd::{
+    svd, svd_into, svd_into_init, svd_values, svd_values_into, svd_values_into_init,
+    svd_values_workspace, svd_workspace,
+};
 use tlinalg::{Error, FaerScalar, Op};
 
 /// Bit patterns, so `-0.0` and `0.0` (and NaN payloads) are told apart.
@@ -174,6 +180,21 @@ where
                 assert_bitwise(&s2, s);
                 assert_bitwise(&vt2, vt);
             }
+
+            let mut values = Vec::new();
+            svd_values(Op::SvdValues, input, &mut values, &mut Exec::serial()).unwrap();
+            let mut values2 = vec![real_sentinel; values.len()];
+            let mut ws =
+                workspace(svd_values_workspace::<T>(m, n, batch, &Exec::serial()).unwrap());
+            svd_values_into_init(
+                Op::SvdValues,
+                input,
+                &mut values2,
+                &mut ws,
+                &mut Exec::serial(),
+            )
+            .unwrap();
+            assert_bitwise(&values2, &values);
         }
     }
     for n in [0, 1, 5] {
@@ -196,6 +217,20 @@ where
             .unwrap();
             assert_bitwise(&w2, w);
             assert_bitwise(&v2, v);
+
+            let mut values = Vec::new();
+            eigh_values(Op::EighValues, input, &mut values, &mut Exec::serial()).unwrap();
+            let mut values2 = vec![real_sentinel; values.len()];
+            let mut ws = workspace(eigh_values_workspace::<T>(n, batch, &Exec::serial()).unwrap());
+            eigh_values_into_init(
+                Op::EighValues,
+                input,
+                &mut values2,
+                &mut ws,
+                &mut Exec::serial(),
+            )
+            .unwrap();
+            assert_bitwise(&values2, &values);
         }
     }
 }
@@ -218,6 +253,84 @@ fn c32_destinations_are_fully_overwritten() {
 #[test]
 fn c64_destinations_are_fully_overwritten() {
     overwrites_like_into::<Complex64>();
+}
+
+/// Purpose: an initialised subslice surrounded by guards is fully overwritten with the values-only
+/// output, including rectangular SVD batches, and neither guard changes.
+fn guards_survive<T: Bits>()
+where
+    T::Real: Bits,
+{
+    let real_sentinel = <T::Real as Bits>::make(f64::NAN, f64::NAN);
+    let guard = <T::Real as Bits>::make(-123.5, 77.25);
+
+    for (m, n, batch) in [(4, 3, 2), (3, 4, 2)] {
+        let a = general::<T>(m, n, batch);
+        let (dims, strides) = layout(m, n, batch);
+        let input = RawStridedRef::new(&a, &dims, &strides, 0).unwrap();
+        let mut want = Vec::new();
+        svd_values(Op::SvdValues, input, &mut want, &mut Exec::serial()).unwrap();
+        let len = want.len();
+        let mut buf = vec![real_sentinel; len + 2];
+        buf[0] = guard;
+        buf[len + 1] = guard;
+        let mut ws = workspace(svd_values_workspace::<T>(m, n, batch, &Exec::serial()).unwrap());
+        svd_values_into_init(
+            Op::SvdValues,
+            input,
+            &mut buf[1..1 + len],
+            &mut ws,
+            &mut Exec::serial(),
+        )
+        .unwrap();
+        assert_bitwise(&buf[1..1 + len], &want);
+        assert_bitwise(&buf[..1], &[guard]);
+        assert_bitwise(&buf[len + 1..], &[guard]);
+    }
+
+    for (n, batch) in [(1, 1), (3, 2)] {
+        let a = hermitian::<T>(n, batch);
+        let (dims, strides) = layout(n, n, batch);
+        let input = RawStridedRef::new(&a, &dims, &strides, 0).unwrap();
+        let mut want = Vec::new();
+        eigh_values(Op::EighValues, input, &mut want, &mut Exec::serial()).unwrap();
+        let len = want.len();
+        let mut buf = vec![real_sentinel; len + 2];
+        buf[0] = guard;
+        buf[len + 1] = guard;
+        let mut ws = workspace(eigh_values_workspace::<T>(n, batch, &Exec::serial()).unwrap());
+        eigh_values_into_init(
+            Op::EighValues,
+            input,
+            &mut buf[1..1 + len],
+            &mut ws,
+            &mut Exec::serial(),
+        )
+        .unwrap();
+        assert_bitwise(&buf[1..1 + len], &want);
+        assert_bitwise(&buf[..1], &[guard]);
+        assert_bitwise(&buf[len + 1..], &[guard]);
+    }
+}
+
+#[test]
+fn f64_values_guards_survive() {
+    guards_survive::<f64>();
+}
+
+#[test]
+fn f32_values_guards_survive() {
+    guards_survive::<f32>();
+}
+
+#[test]
+fn c64_values_guards_survive() {
+    guards_survive::<Complex64>();
+}
+
+#[test]
+fn c32_values_guards_survive() {
+    guards_survive::<Complex32>();
 }
 
 /// One bad call through both entries: `(into, into_init)` results, and the init outputs after it.
@@ -365,6 +478,66 @@ fn eigh_pair(a: &[f64], dims: &[usize], lens: [usize; 2], ws: usize) -> Pair {
     }
 }
 
+/// A values-only SVD call with output length `len`, `ws` workspace bytes and the matrix `a`.
+fn svd_values_pair(a: &[f64], dims: &[usize], len: usize, ws: usize) -> Pair {
+    let strides: Vec<isize> = (0..dims.len())
+        .map(|k| dims[..k].iter().product::<usize>() as isize)
+        .collect();
+    let input = RawStridedRef::new(a, dims, &strides, 0).unwrap();
+    let mut s = uninit::<f64>(len);
+    let into = svd_values_into(
+        Op::SvdValues,
+        input,
+        &mut s,
+        &mut workspace(ws),
+        &mut Exec::serial(),
+    );
+    let mut s = vec![-7.0; len];
+    let init = svd_values_into_init(
+        Op::SvdValues,
+        input,
+        &mut s,
+        &mut workspace(ws),
+        &mut Exec::serial(),
+    );
+    let untouched = s.iter().all(|&x| x == -7.0);
+    Pair {
+        into,
+        init,
+        untouched,
+    }
+}
+
+/// A values-only eigh call with output length `len`, `ws` workspace bytes and the matrix `a`.
+fn eigh_values_pair(a: &[f64], dims: &[usize], len: usize, ws: usize) -> Pair {
+    let strides: Vec<isize> = (0..dims.len())
+        .map(|k| dims[..k].iter().product::<usize>() as isize)
+        .collect();
+    let input = RawStridedRef::new(a, dims, &strides, 0).unwrap();
+    let mut w = uninit::<f64>(len);
+    let into = eigh_values_into(
+        Op::EighValues,
+        input,
+        &mut w,
+        &mut workspace(ws),
+        &mut Exec::serial(),
+    );
+    let mut w = vec![-7.0; len];
+    let init = eigh_values_into_init(
+        Op::EighValues,
+        input,
+        &mut w,
+        &mut workspace(ws),
+        &mut Exec::serial(),
+    );
+    let untouched = w.iter().all(|&x| x == -7.0);
+    Pair {
+        into,
+        init,
+        untouched,
+    }
+}
+
 fn assert_same_refusal(pair: Pair, expect: impl Fn(&Error) -> bool) {
     let err = pair.into.expect_err("the `*_into` call should fail");
     assert!(expect(&err), "unexpected error {err:?}");
@@ -442,6 +615,42 @@ fn eigh_refusals_match_into_and_write_nothing() {
     assert_same_refusal(eigh_pair(&a, &[3, 3, 2], [0, 0], need - 1), short_workspace);
 }
 
+/// Purpose: values-only refusals (rank, non-square input, output length, workspace, and their
+/// order) are the `*_into` refusals and leave the initialised destination untouched.
+#[test]
+fn values_refusals_match_into_and_write_nothing() {
+    let a = vec![1.0_f64; 24];
+    let need = svd_values_workspace::<f64>(4, 3, 2, &Exec::serial()).unwrap();
+    assert!(need > 0);
+    assert_same_refusal(svd_values_pair(&a, &[24], 6, need), invalid);
+    assert_same_refusal(svd_values_pair(&a, &[4, 3, 2], 5, need), invalid);
+    assert_same_refusal(svd_values_pair(&a, &[4, 3, 2], 7, need), invalid);
+    assert_same_refusal(
+        svd_values_pair(&a, &[4, 3, 2], 6, need - 1),
+        short_workspace,
+    );
+    assert_same_refusal(
+        svd_values_pair(&a, &[4, 3, 2], 0, need - 1),
+        short_workspace,
+    );
+
+    let a = vec![1.0_f64; 18];
+    let need = eigh_values_workspace::<f64>(3, 2, &Exec::serial()).unwrap();
+    assert!(need > 0);
+    assert_same_refusal(eigh_values_pair(&a, &[18], 6, need), invalid);
+    assert_same_refusal(eigh_values_pair(&a, &[3, 2, 3], 6, need), invalid);
+    assert_same_refusal(eigh_values_pair(&a, &[3, 3, 2], 5, need), invalid);
+    assert_same_refusal(eigh_values_pair(&a, &[3, 3, 2], 7, need), invalid);
+    assert_same_refusal(
+        eigh_values_pair(&a, &[3, 3, 2], 6, need - 1),
+        short_workspace,
+    );
+    assert_same_refusal(
+        eigh_values_pair(&a, &[3, 3, 2], 0, need - 1),
+        short_workspace,
+    );
+}
+
 /// Purpose: a non-finite item fails both entries with the same `NonConvergence` (the destination's
 /// contents are unspecified after it, so they are not checked).
 #[test]
@@ -455,5 +664,14 @@ fn non_convergence_matches_into() {
     let need = eigh_workspace::<f64>(3, true, 2, &Exec::serial()).unwrap();
     let pair = eigh_pair(&a, &[3, 3, 2], [6, 18], need);
     assert_eq!(pair.into, Err(Error::NonConvergence { op: Op::Eigh }));
+    assert_eq!(pair.init, pair.into);
+
+    let need = svd_values_workspace::<f64>(3, 3, 2, &Exec::serial()).unwrap();
+    let pair = svd_values_pair(&a, &[3, 3, 2], 6, need);
+    assert_eq!(pair.into, Err(Error::NonConvergence { op: Op::SvdValues }));
+    assert_eq!(pair.init, pair.into);
+    let need = eigh_values_workspace::<f64>(3, 2, &Exec::serial()).unwrap();
+    let pair = eigh_values_pair(&a, &[3, 3, 2], 6, need);
+    assert_eq!(pair.into, Err(Error::NonConvergence { op: Op::EighValues }));
     assert_eq!(pair.init, pair.into);
 }

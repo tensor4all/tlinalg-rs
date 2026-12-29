@@ -4,6 +4,12 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 
 ## Unreleased
 
+`svd_values_into_init` and `eigh_values_into_init` accept initialised `&mut [Real]` outputs for the
+values-only routes, the real type also for complex input, so a safe caller can reuse existing
+storage without `unsafe`. Each shares its body, workspace query, batch ordering and error order
+with the matching `MaybeUninit` entry; no temporary output is allocated and no vectors are
+computed. Additive; no signature changed (#161).
+
 `householder::compact_factor*` on a team factors each reflector panel in one parallel region instead
 of one per reflector (#143). A tall panel is split into fixed row slabs, a short one into columns;
 the column length per thread chooses. One thread, a token without a team, and panels with fewer than
