@@ -1283,6 +1283,133 @@ fn into_is_allocation_free_for_every_family_and_layout() {
     dtype_battery!(Complex64, f64, Complex64);
 }
 
+/// The compact-state operations (tlinalg-rs#169): each `*_into` allocates nothing and each `Vec`
+/// wrapper with warm outputs one workspace block (none for `extract_r`), at any batch size.
+fn state_operations_allocate_nothing<T: TestScalar + tlinalg::FaerScalar>() {
+    use tlinalg::householder::*;
+    let seq = &mut Exec::serial();
+    for (n, batch) in [(1, 1), (2, 1), (8, 1), (1, 64), (2, 64), (8, 64)] {
+        // A tall state gains reflectors, a wide one only columns of `R`.
+        for (rows, cols) in [(2 * n, n), (n, 2 * n)] {
+            let k = rows.min(cols);
+            let a = tlinalg_testkit::batch_of::<T>(rows, cols, batch, 1);
+            let block = tlinalg_testkit::batch_of::<T>(rows, n, batch, 2);
+            let c = tlinalg_testkit::batch_of::<T>(k, n, batch, 3);
+            let r = vec![T::default(); k * cols * batch];
+            let (mut packed, mut coeff) = (a, Vec::new());
+            let op = Op::HouseholderQr;
+            compact_factor(op, rows, cols, batch, &mut packed, &mut coeff, seq).unwrap();
+            let (packed, coeff) = (&packed[..], &coeff[..]);
+            let q = &packed[..rows * k * batch];
+            let uninit = |len: usize| vec![MaybeUninit::<T>::uninit(); len * batch];
+            let scratch = |bytes: usize| vec![MaybeUninit::<u8>::uninit(); bytes];
+            let mut counts = Vec::new();
+
+            let shape = AppendShape {
+                rows,
+                cols,
+                block_cols: n,
+            };
+            let (mut p, mut h) = (uninit(rows * (cols + n)), uninit(rows.min(cols + n)));
+            let mut ws = scratch(append_workspace::<T>(shape, batch, seq).unwrap());
+            let op = Op::HouseholderQrAppend;
+            let into = steady(|| {
+                let (p, h) = (&mut p, &mut h);
+                append_into(op, shape, batch, packed, coeff, &block, p, h, &mut ws, seq).unwrap()
+            });
+            let (mut p, mut h) = (Vec::new(), Vec::new());
+            let wrapper = steady(|| {
+                let (p, h) = (&mut p, &mut h);
+                append(op, shape, batch, packed, coeff, &block, p, h, seq).unwrap()
+            });
+            counts.push(("append", into, wrapper, 1));
+
+            let mut out = uninit(k * cols);
+            let op = Op::HouseholderQrR;
+            let into = steady(|| {
+                extract_r_into(op, rows, cols, batch, packed, true, &mut out, seq).unwrap()
+            });
+            let mut out = Vec::new();
+            let wrapper =
+                steady(|| extract_r(op, rows, cols, batch, packed, true, &mut out, seq).unwrap());
+            counts.push(("extract_r", into, wrapper, 0));
+
+            let mut out = uninit(rows * rows);
+            let all = 0..rows;
+            let bytes = q_columns_workspace::<T>(rows, cols, all.clone(), batch, seq).unwrap();
+            let mut ws = scratch(bytes);
+            let op = Op::HouseholderQrQColumns;
+            let into = steady(|| {
+                let (all, out, ws) = (all.clone(), &mut out, &mut ws);
+                q_columns_into(
+                    op, rows, cols, all, batch, packed, coeff, true, out, ws, seq,
+                )
+                .unwrap()
+            });
+            let mut out = Vec::new();
+            let wrapper = steady(|| {
+                let (all, out) = (all.clone(), &mut out);
+                q_columns(op, rows, cols, all, batch, packed, coeff, true, out, seq).unwrap()
+            });
+            counts.push(("q_columns", into, wrapper, 1));
+
+            let mut out = uninit(rows * n);
+            let mut ws = scratch(apply_q_left_workspace::<T>(rows, cols, n, batch, seq).unwrap());
+            let op = Op::HouseholderQrApplyQLeft;
+            let into = steady(|| {
+                let (out, ws) = (&mut out, &mut ws);
+                apply_q_left_into(
+                    op, rows, cols, n, batch, packed, coeff, &c, true, out, ws, seq,
+                )
+                .unwrap()
+            });
+            let mut out = Vec::new();
+            let wrapper = steady(|| {
+                let out = &mut out;
+                apply_q_left(op, rows, cols, n, batch, packed, coeff, &c, true, out, seq).unwrap()
+            });
+            counts.push(("apply_q_left", into, wrapper, 1));
+
+            // The fold of `R` is a GEMM, which packs into heap buffers outside x86_64 (see the
+            // GEMM-path test below), so its count is pinned only here.
+            if cfg!(target_arch = "x86_64") {
+                let shape = FromFactorsShape {
+                    rows,
+                    q_cols: k,
+                    cols,
+                };
+                let (mut p, mut h) = (uninit(rows * cols), uninit(k));
+                let mut ws = scratch(from_factors_workspace::<T>(shape, batch, seq).unwrap());
+                let op = Op::HouseholderQrFromFactors;
+                let into = steady(|| {
+                    let (p, h) = (&mut p, &mut h);
+                    from_factors_into(op, shape, batch, q, &r, p, h, &mut ws, seq).unwrap()
+                });
+                let (mut p, mut h) = (Vec::new(), Vec::new());
+                let wrapper = steady(|| {
+                    let (p, h) = (&mut p, &mut h);
+                    from_factors(op, shape, batch, q, &r, p, h, seq).unwrap()
+                });
+                counts.push(("from_factors", into, wrapper, 1));
+            }
+            for (name, into, wrapper, blocks) in counts {
+                let what = format!("{name} {rows}x{cols}, batch {batch}");
+                assert_eq!(into, 0, "{what}: `_into`");
+                assert_eq!(wrapper, blocks, "{what}: wrapper");
+            }
+        }
+    }
+}
+
+#[test]
+fn state_operations_are_allocation_free() {
+    let _guard = serialised();
+    state_operations_allocate_nothing::<f32>();
+    state_operations_allocate_nothing::<f64>();
+    state_operations_allocate_nothing::<Complex32>();
+    state_operations_allocate_nothing::<Complex64>();
+}
+
 /// Test 7: a pooled `Exec` adds the pool's own fixed cost (one scratch chunk per lane, task
 /// creation), not a per-item cost, so the count is the same for batch 2 and batch 64.
 #[test]
