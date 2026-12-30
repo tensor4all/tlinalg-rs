@@ -11,6 +11,15 @@ entry over caller-owned buffers and (except `extract_r`) a `*_workspace` query, 
 arithmetic is the host's, so its results do not change. There is no state type: a state stays the
 pair of buffers `compact_factor` writes. Additive; no signature changed.
 
+New module `gauge` (#168), moved from `tenferro-linalg` with its arithmetic unchanged:
+`svd_canonical_pivot` and `eigh_canonical_pivot` make the largest entry of each singular vector or
+eigenvector real and positive, `qr_positive_diagonal` makes the diagonal of an existing `R` real and
+non-negative (the gauge of `rank_revealing_qr`), and `normalize_eig_vectors` scales the columns of
+`eig` to unit 2-norm. All four work in place on a compact batch and need no workspace. New
+`NonFiniteRole::EigenvectorColumn`. Additive; no signature changed. At edge values (negative zero,
+non-finite or overflowing complex diagonal) `qr_positive_diagonal` differs from `qr_positive`, which
+is unchanged; the module documentation has the table.
+
 `svd_values_into_init` and `eigh_values_into_init` accept initialised `&mut [Real]` outputs for the
 values-only routes, the real type also for complex input, so a safe caller can reuse existing
 storage without `unsafe`. Each shares its body, workspace query, batch ordering and error order

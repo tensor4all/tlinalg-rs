@@ -359,10 +359,10 @@ fn refused_columns<T: TestScalar + FaerScalar<Complex = T>>() {
     let exec = &mut Exec::serial();
     let pooled = &mut pool_token(&pool);
     let (zero, one) = (c(0.0, 0.0), c(1.0, 0.0));
-    let no_gauge = Err(Error::NonFinite {
+    let no_gauge = Error::NonFinite {
         op: Op::Eig,
         role: NonFiniteRole::EigenvectorColumn,
-    });
+    };
     let bits = |v: &[T]| format!("{v:?}");
 
     // The bad column is the last one: every earlier column must still be untouched.
@@ -379,12 +379,12 @@ fn refused_columns<T: TestScalar + FaerScalar<Complex = T>>() {
         let before = bits(&vectors);
         for exec in [&mut *exec, &mut *pooled] {
             let result = normalize_eig_vectors(Op::Eig, &mut vectors, 2, 2, exec);
-            assert_eq!(result, no_gauge);
+            assert_eq!(result.as_ref(), Err(&no_gauge));
             assert_eq!(bits(&vectors), before);
         }
     }
     assert_eq!(
-        no_gauge.unwrap_err().to_string(),
+        no_gauge.to_string(),
         "eig encountered non-finite eigenvector column"
     );
 

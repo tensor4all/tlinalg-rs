@@ -43,6 +43,10 @@ macro_rules! edge_values {
             assert_eq!((here, plain), ([1.0, 0.0, 2.0], [1.0, 0.0, 2.0]));
             assert!(here[1].is_sign_negative() && plain[1].is_sign_positive());
 
+            let [here, plain] = both(c(-0.0, -0.0), c(2.0, 0.0));
+            assert!(here[1].re.is_sign_negative() && here[1].im.is_sign_negative());
+            assert!(plain[1].re.is_sign_positive() && plain[1].im.is_sign_positive());
+
             // Real infinities and NaN agree.
             assert_eq!(both::<$real>(-inf, 2.0), [[-1.0, inf, -2.0]; 2]);
             assert_eq!(both::<$real>(inf, 2.0), [[1.0, inf, 2.0]; 2]);
@@ -57,6 +61,12 @@ macro_rules! edge_values {
                 assert!((a - b).norm() <= 4.0 * $real::EPSILON * b.norm());
             }
             assert_eq!(plain[1], c(($real::from(10u8)).sqrt(), 0.0));
+
+            // A subnormal norm has too few bits for a unit phase, under both rules.
+            let tiny = $real::from_bits(1);
+            for [phase, _, right] in both(c(tiny, tiny), c(2.0, 0.0)) {
+                assert_eq!((phase, right), (c(1.0, 1.0), c(2.0, -2.0)));
+            }
 
             // The norm overflows: the phase is zero against correct.
             let [here, plain] = both(c(max, max), c(2.0, 0.0));

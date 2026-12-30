@@ -33,7 +33,8 @@ ever a `[dev-dependencies]` entry of a provider).
 
 `tlinalg` is the faer-backed provider. It owns batched kernels (SVD, packed LU, Cholesky,
 triangular solve, LU and solve, full-pivot LU, QR and column-pivoted QR, Hermitian and general
-eigendecompositions, compact Householder QR), the batch loop and lane fan-out over them, and the
+eigendecompositions, compact Householder QR), the in-place gauges of their factors, the batch loop
+and lane fan-out over them, and the
 vocabulary its entry points take: borrowed strided I/O, one execution token (`tcontract_exec::Exec`)
 and typed errors (`Error`). The batch route belongs to the library; no tensor types.
 

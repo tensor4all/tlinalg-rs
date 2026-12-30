@@ -19,7 +19,7 @@
 //!
 //! | `R_jj` | [`qr_positive_diagonal`] | [`qr_positive`](crate::qr::qr_positive) |
 //! |---|---|---|
-//! | `-0.0` (real) | stays `-0.0` | becomes `+0.0` |
+//! | zero with a negative sign (real `-0.0`, or either complex part) | keeps its signs | becomes `+0.0` |
 //! | complex, finite, off the real axis | `R_jj · conj(phase)`: real part `\|R_jj\|` and imaginary part zero, both up to rounding | exactly `(\|R_jj\|, 0)` |
 //! | complex, `\|R_jj\|` overflows | phase `0`: column `j` of `Q` and the finite part of row `j` of `R` become zero | the correct phase, `R_jj = +inf` |
 //! | complex with an infinite or NaN component | column `j` of `Q` and row `j` of `R` become NaN | phase `±1` on the real axis, else `1`: other entries stay finite |
