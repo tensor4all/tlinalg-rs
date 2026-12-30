@@ -5,8 +5,8 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 ## tlinalg 0.18.0
 
 Minor, not patch: the public API grows by a module and five state operations (#170, #171), and
-`householder::compact_factor*` rounds differently on a team and needs a larger workspace (#162). Nothing is removed and no
-signature changed. No dependency requirement changed.
+`householder::compact_factor*` rounds differently on a team and needs a larger workspace (#162).
+Nothing is removed and no signature changed. No dependency requirement changed.
 
 New public names:
 
@@ -68,8 +68,9 @@ computed. Additive; no signature changed (#161).
 of one per reflector (#143). A tall panel is split into fixed row slabs, a short one into columns;
 the column length per thread chooses. One thread, a token without a team, and panels with fewer than
 24 rows per thread keep the previous code. No signature or convention changes. As before, the
-result depends on the thread count within rounding; on a team it now also differs from 0.17.1, by as
-much as 0.17.1 differs between a team and one thread, with the same residual and orthogonality.
+result depends on the thread count within rounding; on a team it now also differs from 0.17.1, by about
+as much as 0.17.1 differs between a team and one thread; residual and orthogonality stay at the same
+level.
 `compact_factor_workspace` returns more bytes than 0.17.1 for every token: about 120 to 250 for a
 lane without a team (alignment), plus one slab record per thread on a team. A buffer sized with
 0.17.1 is refused with `Error::InsufficientWorkspace`, so query it with the token of the call, as its
