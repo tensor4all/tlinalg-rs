@@ -16,8 +16,8 @@
 //! The gauges multiply one factor by a phase and the other by its conjugate. For real factors the
 //! phase is `±1` and the products they stand for (`U S Vᴴ`, `V Λ Vᴴ`, `Q R`) do not change. For
 //! complex factors the phase is computed as `x / |x|` from the pivot or diagonal entry `x`, and the
-//! products are unchanged up to rounding when `|x|` is zero or a finite normal number and no
-//! multiplied entry overflows. The other cases return no error:
+//! products are unchanged up to rounding when `|x|` is zero or a finite normal number, all entries of
+//! the two factors are finite and no product overflows. The other cases return no error:
 //!
 //! * `|x|` is subnormal: it has too few bits for a phase of unit length, and the product can change
 //!   substantially. At the smallest subnormal `t`, `x = t (1 + i)` has the rounded magnitude `t` and
@@ -26,16 +26,17 @@
 //! * `|x|` overflows although `x` is finite, or `x` has an infinite or NaN component:
 //!   [`qr_positive_diagonal`] keeps a unit phase, so the contribution of this diagonal entry to
 //!   `Q R`, column `j` of `Q` times row `j` of `R`, changes beyond rounding only in column `j`, the
-//!   one that holds `R_jj` (next section), provided that no other multiplied entry of that column
-//!   and row overflows. This says nothing about the contributions of the other rows of `R`: each
-//!   follows its own diagonal entry, and one with a subnormal `|x|` can still change `Q R` in any
-//!   column from its own diagonal on. A unit phase does not rule out a further overflow either: it
-//!   can enlarge one component of a complex entry by up to `√2`. With `Q = [1]` and
-//!   `R = [x, x]`, `x = MAX + MAX i`, the real part of the trailing entry becomes `+inf` too, so the
-//!   trailing product also changes. [`svd_canonical_pivot`] and [`eigh_canonical_pivot`] do not
-//!   treat these pivots specially: an overflowing `|x|` gives the phase `0`, which clears the column
-//!   and the row, and a non-finite `x` turns them into NaN. Finite columns of unit length have no
-//!   such pivot.
+//!   one that holds `R_jj` (next section). The guarantee holds when all entries of `Q` and `R` in the
+//!   affected row and column (row `j` of `R`, column `j` of `Q`) are finite and no product overflows;
+//!   otherwise nothing is promised beyond "no silent zero". It says nothing about the contributions
+//!   of the other rows of `R`: each follows its own diagonal entry, and one with a subnormal `|x|`
+//!   can still change `Q R` in any column from its own diagonal on. A unit phase does not rule out a
+//!   further overflow: it can enlarge one component of a complex entry by up to `√2`. With
+//!   `Q = [1]` and `R = [x, x]`, `x = MAX + MAX i`, the real part of the trailing entry becomes
+//!   `+inf` too, so the trailing product also changes. [`svd_canonical_pivot`] and
+//!   [`eigh_canonical_pivot`] do not treat these pivots specially: an overflowing `|x|` gives the
+//!   phase `0`, which clears the column and the row, and a non-finite `x` turns them into NaN.
+//!   Finite columns of unit length have no such pivot.
 //!
 //! [`normalize_eig_vectors`] rescales the columns and is not a gauge in this sense.
 //!
@@ -215,8 +216,8 @@ pub fn eigh_canonical_pivot<T: FaerScalar>(
 /// `Q` is multiplied by the phase of `R_jj` and row `j` of `R` by its conjugate, by the same rule as
 /// [`qr_positive`](crate::qr::qr_positive). A finite diagonal entry of `R` becomes exactly real and
 /// non-negative, and `Q R` is unchanged up to rounding as long as every `|R_jj|` is zero or a finite
-/// normal number and no multiplied entry overflows. A zero diagonal entry becomes `+0.0` and leaves
-/// the rest of its column and row alone.
+/// normal number, all entries of `Q` and `R` are finite and no product overflows. A zero diagonal
+/// entry becomes `+0.0` and leaves the rest of its column and row alone.
 ///
 /// When `|R_jj|` overflows, the phase is kept and `R_jj` becomes `+inf`. No error is returned for
 /// this, nor for a complex `R_jj` of subnormal magnitude, where `Q R` can change substantially, nor
