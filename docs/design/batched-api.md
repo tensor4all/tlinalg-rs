@@ -147,9 +147,10 @@ Recorded with the implementation; they refine, not replace, the contract above.
   independent of the batch. **Exception:** a GEMM large enough to pack — above 16³ multiply-adds,
   or any complex product on aarch64 without FCMA — uses buffers its backend keeps per thread, so a
   thread's first or largest call may allocate (the blocked compact Householder update, the fold of
-  `R` in `from_factors`); on the `t4a-gemm` fallback backend a buffer above the retention cap
-  (`max(L2, L3, 32 MiB)`) is not retained and is allocated on every call; see "GEMM packing" in
-  `borrowed-workspace.md`.
+  `R` in `from_factors`); the backend's host detection allocates too, in the process's first such
+  product and, on Apple aarch64, in the first one of each real precision; on the `t4a-gemm`
+  fallback backend a buffer above the retention cap (`max(L2, L3, 32 MiB)`) is not retained and is
+  allocated on every call; see "GEMM packing" in `borrowed-workspace.md`.
   Worker allocations are observed by `tlinalg_testkit::alloc::allocations_all_threads`, which the
   thread-local counter cannot see.
 * **Output assembly.** A `_into` route writes each item into its own caller-owned slice (compact,

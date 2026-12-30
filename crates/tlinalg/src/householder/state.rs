@@ -531,6 +531,9 @@ pub fn from_factors_workspace<T: FaerScalar>(
 /// without FCMA, at any size) the GEMM backend keeps those per thread, so a thread's first or
 /// largest call may allocate them. On the `t4a-gemm` fallback backend a buffer above the retention
 /// cap (the larger of L2 and L3, at least 32 MiB) is not retained and is allocated on every call.
+/// The backend's host detection allocates as well, in the process's first such product and, on Apple
+/// aarch64, in the first one of each real precision (`f32` with `Complex32`, `f64` with
+/// `Complex64`).
 ///
 /// # Errors
 ///

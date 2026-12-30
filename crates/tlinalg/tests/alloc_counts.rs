@@ -1450,6 +1450,10 @@ fn packed_fold_allocations<T: TestScalar + tlinalg::FaerScalar>(batch: usize) ->
 /// call allocates them, a number of times that does not depend on the batch, and a repeated call
 /// allocates nothing. The retention cap itself is not covered here.
 ///
+/// The backend's host detection is a cost of the process, not of the thread or the batch, so it is
+/// paid before anything is counted: the cache sizes in the first packed product, and on Apple aarch64
+/// the SME probe of `t4a-gemm` in the first one of each real precision.
+///
 /// This holds for every backend, so nothing here asks which one the host dispatches to.
 #[test]
 fn from_factors_packing_allocates_once_per_thread() {
@@ -1469,8 +1473,9 @@ fn from_factors_packing_allocates_once_per_thread() {
         );
     }
     let _guard = serialised();
-    // The process's first product also detects the cache sizes, once, whatever its type.
+    // One product per real precision; a complex product uses the detection of its real type.
     packed_fold_allocations::<f64>(1);
+    packed_fold_allocations::<f32>(1);
     check::<f32>();
     check::<f64>();
     check::<Complex32>();
