@@ -2175,3 +2175,21 @@ fn wrappers_keep_the_callers_op_and_validate_before_routing() {
         "unexpected error: {error:?}"
     );
 }
+
+/// The in-place gauges have no workspace query because they need no scratch: nothing is allocated.
+#[test]
+fn the_gauges_allocate_nothing() {
+    use tlinalg::gauge;
+    let _guard = serialised();
+    let (n, batch) = (6, 16);
+    let one = Complex64::new(1.0, -2.0);
+    let (mut a, mut b) = (vec![one; n * n * batch], vec![one; n * n * batch]);
+    let exec = &mut Exec::serial();
+    let count = steady(|| {
+        gauge::svd_canonical_pivot(Op::Svd, &mut a, &mut b, n, n, n, batch, exec).unwrap();
+        gauge::eigh_canonical_pivot(Op::Eigh, &mut a, n, batch, exec).unwrap();
+        gauge::qr_positive_diagonal(Op::Qr, &mut a, &mut b, n, n, n, batch, exec).unwrap();
+        gauge::normalize_eig_vectors(Op::Eig, &mut a, n, batch, exec).unwrap();
+    });
+    assert_eq!(count, 0);
+}

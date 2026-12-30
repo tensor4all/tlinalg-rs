@@ -26,7 +26,8 @@
 //! caller-owned bytes one call needs (worst-case alignment padding included, at the widest lane share
 //! the same call grants) and a `*_into(..., workspace: &mut [MaybeUninit<u8>], exec)`
 //! entry that carves all of its per-lane scratch from that region. The `Vec` entry points are
-//! wrappers: they reserve their outputs and allocate one block of the queried size. An undersized
+//! wrappers: they reserve their outputs and allocate one block of the queried size. The routines of
+//! [`gauge`] update existing factors in place and need no workspace, so they have neither. An undersized
 //! workspace is refused with [`Error::InsufficientWorkspace`] before any output is written. The
 //! full contract, including the family inventory, is `docs/design/borrowed-workspace.md`.
 //!
@@ -105,6 +106,7 @@ pub mod eigh;
 pub mod error;
 pub mod estimate;
 pub mod full_piv_lu;
+pub mod gauge;
 pub mod householder;
 pub mod lu;
 pub mod packed_lu;

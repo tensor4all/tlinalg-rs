@@ -112,6 +112,9 @@ pub enum NonFiniteRole {
     Input,
     /// The computed diagonal of `R` was non-finite.
     RDiagonal,
+    /// A computed eigenvector column has no unit 2-norm gauge: every component is zero, or one is
+    /// non-finite.
+    EigenvectorColumn,
 }
 
 impl NonFiniteRole {
@@ -121,6 +124,7 @@ impl NonFiniteRole {
         match self {
             Self::Input => "input",
             Self::RDiagonal => "R diagonal",
+            Self::EigenvectorColumn => "eigenvector column",
         }
     }
 }

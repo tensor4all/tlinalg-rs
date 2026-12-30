@@ -64,10 +64,13 @@ becomes the batched API; its fan-out moves from tenferro into tlinalg).
 
 ## Host (tenferro) keeps
 
-Resource ownership/admission, dtype/placement dispatch, tensor construction, QR gauges, RRQR rank
+Resource ownership/admission, dtype/placement dispatch, tensor construction, RRQR rank
 decision, negative-stride rejection, error mapping.
 
 The compact Householder state operations were on this list until #169; see the addendum below.
+
+The gauges moved here in #168: `tlinalg::gauge` updates the compact factors of a batch in place.
+Whether a gauge is applied is still the host's choice.
 
 ## Behaviour change to record
 

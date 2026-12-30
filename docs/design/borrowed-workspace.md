@@ -124,6 +124,7 @@ The per-lane live scratch that moved into the borrowed region, family by family:
 | svd / svd_values | `Mat` V, `Diag` S, `MemStack` (the max of the default/fallback requests), the check pair when vectors are computed |
 | packed_lu | four `usize` permutations, faer `MemStack` (factor and fused factor+solve) |
 | triangular_solve | none (the output chunk is the work matrix; faer's triangular solve takes no workspace) |
+| gauge | none (in place on the caller's factors; there is no `*_workspace` query) |
 
 The SVD row is the one where "execution-dependent sizing" matters: the buffer is sized to the
 *larger* of the default and QR-algorithm requests, because a checked decomposition can run both in

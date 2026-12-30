@@ -11,6 +11,36 @@ entry over caller-owned buffers and (except `extract_r`) a `*_workspace` query, 
 arithmetic is the host's, so its results do not change. There is no state type: a state stays the
 pair of buffers `compact_factor` writes. Additive; no signature changed.
 
+New module `gauge` (#168), moved from `tenferro-linalg`: `svd_canonical_pivot` and
+`eigh_canonical_pivot` multiply each column by the conjugate of its largest entry divided by its
+computed magnitude for a nonzero complex magnitude (by `-1` for a negative real entry, leaving a
+zero pivot alone), which makes the largest entry real and positive when that phase has unit length;
+subnormal or overflowing magnitudes need not give a unit phase (see the module documentation).
+`qr_positive_diagonal` makes the diagonal of an existing `R`
+real and non-negative (the gauge of `rank_revealing_qr`), and `normalize_eig_vectors` scales the
+columns of `eig` to unit 2-norm. All four work in place on a compact batch and need no workspace. New
+`NonFiniteRole::EigenvectorColumn`. Additive; no signature changed. The arithmetic is that of
+`tenferro-linalg`, except that `qr_positive_diagonal` follows the same rule as `qr_positive`, which
+is unchanged. Its edge values:
+
+- a zero `R_jj` of either sign becomes `+0.0`;
+- a finite complex `R_jj` off the real axis becomes exactly `(|R_jj|, 0)`;
+- when the norm of a finite complex `R_jj` overflows, `R_jj` becomes `+inf` and the phase is still
+  the correct unit phase. The rest of the row is multiplied by its conjugate as usual, not cleared,
+  so the contribution of this row to the other columns of `Q R` is preserved up to rounding. The
+  guarantee holds when all entries of `Q` and `R` in the affected row and column (row `j` of `R`,
+  column `j` of `Q`) are finite and no product overflows; otherwise nothing is promised beyond "no
+  silent zero". Other rows follow their own diagonal entries, so `Q R` as a whole can still change,
+  for example through a subnormal one (below);
+- a complex `R_jj` with an infinite or NaN component has the phase `-1` for `-inf` on the real axis
+  and `1` otherwise, so finite entries in the rest of the row and column remain finite; a non-finite
+  entry there can still turn NaN through the phase multiplication (for example, `R_jj = -inf + 0i`
+  selects phase `-1` and becomes `(+inf, 0)` itself, while a separate `+inf + 0i` entry in its row or
+  column gains a NaN imaginary part);
+- when the norm of a complex `R_jj` is subnormal, the phase need not have unit length, so `Q R` can
+  change;
+- a real `+inf`, `-inf` or NaN has the phase `1`, `-1` or `1`.
+
 `svd_values_into_init` and `eigh_values_into_init` accept initialised `&mut [Real]` outputs for the
 values-only routes, the real type also for complex input, so a safe caller can reuse existing
 storage without `unsafe`. Each shares its body, workspace query, batch ordering and error order
