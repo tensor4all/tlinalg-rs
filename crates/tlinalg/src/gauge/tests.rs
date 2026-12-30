@@ -1,5 +1,8 @@
 //! The edge values of [`qr_positive_diagonal`]: the executable form of the table in the module
 //! documentation, and the check that the gauge of `qr_positive` is the same rule.
+//!
+//! These are the CPU values. The CUDA gauge kernel gets the same rule in
+//! tensor4all/t4a-cuda-kernels#92; until then it differs from them in the edge rows.
 
 use num_complex::{Complex32, Complex64};
 use tcontract_exec::Exec;
