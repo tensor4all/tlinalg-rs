@@ -33,8 +33,9 @@ is unchanged. Its edge values:
 - a complex `R_jj` off the real axis becomes exactly `(|R_jj|, 0)`;
 - when the norm of a finite complex `R_jj` overflows, `R_jj` becomes `+inf` and the phase is still
   the correct unit phase. The rest of the row is multiplied by its conjugate as usual, not cleared,
-  so the other columns of `Q R` are preserved up to rounding unless another multiplied entry
-  overflows as well;
+  so the contribution of this row to the other columns of `Q R` is preserved up to rounding unless
+  another entry multiplied by this phase overflows as well. Other rows follow their own diagonal
+  entries, so `Q R` as a whole can still change, for example through a subnormal one (below);
 - a complex `R_jj` with an infinite or NaN component has the phase `-1` for `-inf` on the real axis
   and `1` otherwise, so the rest of the row stays finite;
 - when the norm of a complex `R_jj` is subnormal, the phase need not have unit length, so `Q R` can
