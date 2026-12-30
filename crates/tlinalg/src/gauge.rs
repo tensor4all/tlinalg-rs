@@ -3,7 +3,9 @@
 //! eigenvectors.
 //!
 //! Moved from `tenferro-linalg`'s `options/gauge.rs`, `options/gauge/svd.rs` and `eig_normalize.rs`
-//! (same project, MIT OR Apache-2.0) with their arithmetic unchanged.
+//! (same project, MIT OR Apache-2.0). The arithmetic is unchanged except in
+//! [`qr_positive_diagonal`], which follows the rule this crate already had in
+//! [`qr_positive`](crate::qr::qr_positive).
 //!
 //! Each routine takes the compact column-major factors of a whole batch, exactly as the matching
 //! factorization of this crate writes them, and updates them in place. No routine needs a workspace,
@@ -15,15 +17,18 @@
 //! phase is `±1` and the products they stand for (`U S Vᴴ`, `V Λ Vᴴ`, `Q R`) do not change. For
 //! complex factors the phase is computed as `x / |x|` from the pivot or diagonal entry `x`, and the
 //! products are unchanged up to rounding when `|x|` is zero or a finite normal number and no
-//! multiplied entry overflows. Otherwise the product can change substantially, without an error and
-//! even for finite input:
+//! multiplied entry overflows. The other cases return no error:
 //!
-//! * `|x|` is subnormal: it has too few bits for a phase of unit length. At the smallest subnormal
-//!   `t`, `x = t (1 + i)` has the rounded magnitude `t` and the phase `1 + i`, of length `√2`:
-//!   `Q = [1]`, `R = [x, 2]` becomes `Q = [1 + i]`, `R = [2 t, 2 - 2i]`, whose trailing product is
-//!   `4`, not `2`.
-//! * `|x|` overflows although `x` is finite: the phase is `0`, and the column and the row are lost.
-//! * `x` has an infinite or NaN component: the column and the row become NaN.
+//! * `|x|` is subnormal: it has too few bits for a phase of unit length, and the product can change
+//!   substantially. At the smallest subnormal `t`, `x = t (1 + i)` has the rounded magnitude `t` and
+//!   the phase `1 + i`, of length `√2`: `Q = [1]`, `R = [x, 2]` becomes `Q = [1 + i]`,
+//!   `R = [t, 2 - 2i]`, whose trailing product is `4`, not `2`.
+//! * `|x|` overflows although `x` is finite, or `x` has an infinite or NaN component:
+//!   [`qr_positive_diagonal`] keeps a unit phase, so only column `j` of `Q R`, the one that holds
+//!   `R_jj`, is affected (next section). [`svd_canonical_pivot`] and [`eigh_canonical_pivot`] do not
+//!   treat these pivots specially: an overflowing `|x|` gives the phase `0`, which clears the column
+//!   and the row, and a non-finite `x` turns them into NaN. Finite columns of unit length have no
+//!   such pivot.
 //!
 //! [`normalize_eig_vectors`] rescales the columns and is not a gauge in this sense.
 //!
@@ -31,19 +36,22 @@
 //!
 //! [`qr_positive_diagonal`] acts on factors that exist already (the output of
 //! [`rank_revealing_qr`](crate::qr::rank_revealing_qr)), while
-//! [`qr_positive`](crate::qr::qr_positive) gauges plain QR while it forms the factors. They follow
-//! two different rules at the edges:
+//! [`qr_positive`](crate::qr::qr_positive) gauges plain QR while it forms the factors. Both follow
+//! one rule: column `j` of `Q` is multiplied by the phase, row `j` of `R` by its conjugate, and
+//! `R_jj` is replaced as listed.
 //!
-//! | `R_jj` | [`qr_positive_diagonal`] | [`qr_positive`](crate::qr::qr_positive) |
+//! | `R_jj` | phase | new `R_jj` |
 //! |---|---|---|
-//! | zero with a negative sign (real `-0.0`, or either complex part) | keeps its signs | becomes `+0.0` |
-//! | complex, off the real axis, `\|R_jj\|` finite and normal | `R_jj · conj(phase)`: real part `\|R_jj\|` and imaginary part zero, both up to rounding | exactly `(\|R_jj\|, 0)` |
-//! | complex, off both axes, `\|R_jj\|` subnormal | the phase need not have unit length (see above); real part of `R_jj` off by the same error | the same phase, `R_jj` exactly `(\|R_jj\|, 0)` |
-//! | complex, `\|R_jj\|` overflows | phase `0`: column `j` of `Q` and the finite part of row `j` of `R` become zero | the correct phase, `R_jj = +inf` |
-//! | complex with an infinite or NaN component | column `j` of `Q` and row `j` of `R` become NaN | phase `±1` on the real axis, else `1`: other entries stay finite |
+//! | zero of either sign (real, or in either complex part) | `1` | `+0.0` |
+//! | real, or complex with a zero imaginary part; `±inf` included | the sign, `±1` | `\|R_jj\|` |
+//! | complex, off the real axis, `\|R_jj\|` finite and normal | `R_jj / \|R_jj\|` | exactly `(\|R_jj\|, 0)` |
+//! | complex, off the real axis, `\|R_jj\|` subnormal | `R_jj / \|R_jj\|`, which need not have unit length (see above) | exactly `(\|R_jj\|, 0)` |
+//! | complex, both parts finite, `\|R_jj\|` overflows | the correct unit phase, `(1 + i) / √2` for `MAX + MAX i` | `(+inf, 0)` |
+//! | complex, off the real axis, with an infinite or NaN component | `1` | unchanged |
+//! | NaN, real or with a zero imaginary part | `1` | NaN |
 //!
-//! Real infinities and NaN agree: `-inf` is flipped, `+inf` and NaN are left alone. The pivots of
-//! [`svd_canonical_pivot`] and [`eigh_canonical_pivot`] follow the [`qr_positive_diagonal`] column.
+//! The phase is never zero, so finite input is not cleared, and a non-finite `R_jj` does not spread to the rest of
+//! its row or to `Q`.
 
 use crate::batch::{self, in_place, ScratchArena, Work};
 use crate::scalar::ScalarEntity;
@@ -197,16 +205,17 @@ pub fn eigh_canonical_pivot<T: FaerScalar>(
 /// Positive-diagonal gauge of every `Q R` pair of a batch, in place.
 ///
 /// Per item, `q` holds the column-major `m x k` and `r` the `k x n` factor, `k <= n`. Column `j` of
-/// `Q` is multiplied by the phase of `R_jj` and row `j` of `R` by its conjugate. The diagonal of `R`
-/// becomes real and non-negative and `Q R` is unchanged, both up to rounding, as long as every
-/// `|R_jj|` is zero or a finite normal number and no multiplied entry overflows. A zero diagonal
-/// entry leaves its column and row alone.
+/// `Q` is multiplied by the phase of `R_jj` and row `j` of `R` by its conjugate, by the same rule as
+/// [`qr_positive`](crate::qr::qr_positive). A finite diagonal entry of `R` becomes exactly real and
+/// non-negative, and `Q R` is unchanged up to rounding as long as every `|R_jj|` is zero or a finite
+/// normal number and no multiplied entry overflows. A zero diagonal entry becomes `+0.0` and leaves
+/// the rest of its column and row alone.
 ///
-/// For a complex `R_jj` whose magnitude is subnormal or overflows, or that is not finite, `Q R` can
-/// change substantially, and no error is returned: see
-/// [when the product is preserved](self#when-the-product-is-preserved), and the
-/// [edge values](self#edge-values-of-the-positive-diagonal-gauge) for where this differs from
-/// [`qr_positive`](crate::qr::qr_positive).
+/// When `|R_jj|` overflows, the phase is kept and `R_jj` becomes `+inf`. No error is returned for
+/// this, nor for a complex `R_jj` of subnormal magnitude, where `Q R` can change substantially, nor
+/// for a non-finite one: see [when the product is
+/// preserved](self#when-the-product-is-preserved) and the
+/// [edge values](self#edge-values-of-the-positive-diagonal-gauge).
 ///
 /// This is the gauge of a column-pivoted factorization
 /// ([`rank_revealing_qr`](crate::qr::rank_revealing_qr)); its permutation and rank do not change.
@@ -260,11 +269,20 @@ pub fn qr_positive_diagonal<T: FaerScalar>(
         ScratchArena::new(&mut [], 0),
         |_, _| (),
         |_, (q, r), (), _| {
+            let (q, r) = (T::entity_slice_mut(q), T::entity_slice_mut(r));
+            let one = <T::Entity as faer::traits::ComplexField>::one_impl();
             for j in 0..k {
-                if let Some(phase) = r[j + k * j].pivot_phase() {
-                    scale(&mut q[m * j..m * (j + 1)], phase.conj());
-                    scale(r[j..].iter_mut().step_by(k), phase);
+                let diagonal = j + k * j;
+                let (phase, conj_phase, positive) = T::positive_gauge(r[diagonal]);
+                if phase != one {
+                    for value in &mut q[m * j..m * (j + 1)] {
+                        *value = T::entity_mul(*value, phase);
+                    }
+                    for value in r[j..].iter_mut().step_by(k) {
+                        *value = T::entity_mul(conj_phase, *value);
+                    }
                 }
+                r[diagonal] = positive;
             }
             Ok(())
         },

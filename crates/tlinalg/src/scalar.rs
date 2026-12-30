@@ -106,12 +106,13 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// one is evaluated in `f64`, which orders near-ties of `Complex32` entries differently.
     fn pivot_magnitude(self) -> Self::Real;
 
-    /// The factor that turns this pivot into a non-negative real number, or `None` when the gauge
-    /// of [`crate::gauge`] leaves the pivot alone.
+    /// The factor that turns this pivot into a non-negative real number, or `None` when the
+    /// canonical-pivot gauges of [`crate::gauge`] leave the pivot alone. The positive-diagonal gauge
+    /// uses [`ScalarEntity::positive_gauge`] instead.
     ///
     /// Real: `-1` for `x < 0`, otherwise `None` (both zeros and NaN included). Complex:
     /// `conj(x) / |x|`, and `None` only for `|x| == 0`; a non-finite or overflowing `|x|` is not
-    /// treated specially (see the edge-value table of [`crate::gauge`]).
+    /// treated specially (see the documentation of [`crate::gauge`]).
     fn pivot_phase(self) -> Option<Self>;
 
     /// The complex conjugate.

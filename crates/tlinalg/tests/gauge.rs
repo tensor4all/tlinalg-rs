@@ -4,7 +4,7 @@
 //! `eig_normalize/tests.rs` and the eigenvector tests of `cpu/linalg/faer_linalg/tests.rs`; same
 //! project, MIT OR Apache-2.0) with their expected values and tolerances. Every case runs in all
 //! the scalar types it makes sense for. The edge values of the QR gauge are in
-//! `src/gauge/tests.rs`, next to the rule they are compared with.
+//! `src/gauge/tests.rs`, next to the rule it shares with `qr_positive`.
 
 mod common;
 
@@ -195,11 +195,19 @@ where
         );
         let (q1, r1) = (widen(&q[qs.clone()]), widen(&r[rs.clone()]));
         assert_close(&matmul(&q1, &r1, m, k, n), &before, T::TOL, "Q R");
-        assert!((0..k).all(|j| is_gauged(r1[j + k * j])));
+        assert!((0..k).all(|j| r1[j + k * j].re >= 0.0 && r1[j + k * j].im == 0.0));
         let (mut q3, mut r3) = (raw_q[qs.clone()].to_vec(), raw_r[rs.clone()].to_vec());
         qr_positive_diagonal(op, &mut q3, &mut r3, m, k, n, 1, serial).unwrap();
         assert_eq!((&q[qs], &r[rs]), (&q3[..], &r3[..]), "item {i} alone");
     }
+
+    // One rule in the crate: gauging the raw plain factors gives the values of `qr_positive`.
+    let (mut q, mut r) = (Vec::new(), Vec::new());
+    tlinalg::qr::qr(Op::Qr, view, &mut q, &mut r, serial).unwrap();
+    qr_positive_diagonal(Op::Qr, &mut q, &mut r, m, k, n, batch, serial).unwrap();
+    let (mut positive_q, mut positive_r) = (Vec::new(), Vec::new());
+    tlinalg::qr::qr_positive(Op::Qr, view, &mut positive_q, &mut positive_r, serial).unwrap();
+    assert_eq!((q, r), (positive_q, positive_r), "qr_positive");
 
     let (mut u, mut s, mut vh) = (Vec::new(), Vec::new(), Vec::new());
     tlinalg::svd::svd(Op::Svd, view, false, &mut u, &mut s, &mut vh, serial).unwrap();

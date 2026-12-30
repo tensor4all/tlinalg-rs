@@ -20,6 +20,25 @@ non-negative (the gauge of `rank_revealing_qr`), and `normalize_eig_vectors` sca
 non-finite or overflowing complex diagonal) `qr_positive_diagonal` differs from `qr_positive`, which
 is unchanged; the module documentation has the table.
 
+New module `gauge` (#168), moved from `tenferro-linalg`: `svd_canonical_pivot` and
+`eigh_canonical_pivot` make the largest entry of each singular vector or eigenvector real and
+positive, `qr_positive_diagonal` makes the diagonal of an existing `R` real and non-negative (the
+gauge of `rank_revealing_qr`), and `normalize_eig_vectors` scales the columns of `eig` to unit
+2-norm. All four work in place on a compact batch and need no workspace. New
+`NonFiniteRole::EigenvectorColumn`. Additive; no signature changed. The arithmetic is that of
+`tenferro-linalg`, except that `qr_positive_diagonal` follows the same rule as `qr_positive`, which
+is unchanged. Its edge values:
+
+- a zero `R_jj` of either sign becomes `+0.0`;
+- a complex `R_jj` off the real axis becomes exactly `(|R_jj|, 0)`;
+- when the norm of a finite complex `R_jj` overflows, the phase and the rest of the row are kept and
+  `R_jj` becomes `+inf`;
+- a complex `R_jj` with an infinite or NaN component has the phase `-1` for `-inf` on the real axis
+  and `1` otherwise, so the rest of the row stays finite;
+- when the norm of a complex `R_jj` is subnormal, the phase need not have unit length, so `Q R` can
+  change;
+- a real `+inf`, `-inf` or NaN has the phase `1`, `-1` or `1`.
+
 `svd_values_into_init` and `eigh_values_into_init` accept initialised `&mut [Real]` outputs for the
 values-only routes, the real type also for complex input, so a safe caller can reuse existing
 storage without `unsafe`. Each shares its body, workspace query, batch ordering and error order
