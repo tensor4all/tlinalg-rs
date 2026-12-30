@@ -1,10 +1,22 @@
 //! faer-backed compact Householder QR primitives.
 //!
-//! Moved from `tenferro-linalg`'s faer backend (same project, MIT OR Apache-2.0). These are the two
-//! batched
-//! numerical kernels of the compact (incremental) Householder QR state; the state operations built
-//! on them — factor, append, from-factors, `R` and `Q` extraction with the positive-diagonal gauge —
-//! stay in the host.
+//! Moved from `tenferro-linalg`'s faer backend (same project, MIT OR Apache-2.0): the two batched
+//! numerical kernels of the compact (incremental) Householder QR state, and the state operations
+//! built on them.
+//!
+//! | operation | entry |
+//! |---|---|
+//! | factor a matrix in place | [`compact_factor`] |
+//! | apply stored reflectors, `Q C` or `Qᴴ C` | [`apply_reflectors`] |
+//! | append a column block without refactoring | [`append`] |
+//! | build the state of a product `Q R` | [`from_factors`] |
+//! | extract the thin `R` | [`extract_r`] |
+//! | materialize a range of `Q` columns, up to the full width | [`q_columns`] |
+//! | multiply the thin `Q` by a block | [`apply_q_left`] |
+//!
+//! There is no state type: a state is the pair of buffers below, which the host owns and stores in
+//! whatever container it has. Every operation reads one state and writes a new one or a plain
+//! matrix; none of them updates a state in place.
 //!
 //! # Compact state
 //!
@@ -34,6 +46,13 @@ use crate::{Error, FaerScalar, Op, Result};
 use tcontract_exec::Exec;
 
 mod panel;
+mod state;
+
+pub use state::{
+    append, append_into, append_workspace, apply_q_left, apply_q_left_into, apply_q_left_workspace,
+    extract_r, extract_r_into, from_factors, from_factors_into, from_factors_workspace, q_columns,
+    q_columns_into, q_columns_workspace, AppendShape, FromFactorsShape,
+};
 
 /// The faer entity one, the implicit head of every stored reflector.
 fn head_one<T: FaerScalar>() -> T::Entity {
@@ -555,6 +574,90 @@ struct ApplyScratch<'w, E: faer::traits::ComplexField> {
     factors: MatMut<'w, E>,
 }
 
+impl<'w, E: faer::traits::ComplexField> ApplyScratch<'w, E> {
+    /// Carve the lane's storage from its borrowed workspace chunk, sized by [`apply_req`].
+    fn new<T: FaerScalar<Entity = E>>(
+        shape: ReflectorShape,
+        transpose: bool,
+        stack: &'w mut MemStack,
+    ) -> Self {
+        let (_, block, req) = apply_shape::<T>(shape, transpose);
+        let (mem, stack) = bytes(stack, req.unaligned_bytes_required());
+        let (factors, _) = zeros::<E>(
+            stack,
+            block * shape.k,
+            &<E as faer::traits::ComplexField>::zero_impl(),
+        );
+        Self {
+            mem,
+            factors: MatMut::from_column_major_slice_mut(factors, block, shape.k),
+        }
+    }
+}
+
+/// Apply the first `shape.k` reflectors of one compact state to `c` in place.
+fn apply_reflectors_item<T: FaerScalar>(
+    shape: ReflectorShape,
+    a: &[T],
+    coeff: &[T],
+    c: &mut [T],
+    transpose: bool,
+    scratch: &mut ApplyScratch<'_, T::Entity>,
+    mut par: faer::Par<'_>,
+) {
+    let ReflectorShape {
+        rows,
+        a_cols,
+        cols,
+        k,
+    } = shape;
+    if rows == 0 || cols == 0 || k == 0 {
+        return;
+    }
+    let ApplyScratch { mem, factors } = scratch;
+    let block = factors.nrows();
+    let basis = MatRef::from_column_major_slice(T::entity_slice(a), rows, a_cols).subcols(0, k);
+    // Rebuild faer's denominator form transiently from the state coefficients, and upgrade
+    // each `block`-wide run of them into the compact-WY factor the sequence apply expects:
+    // the per-reflector taus become the block's `T`, so the apply is one blocked update
+    // instead of one rank-one update per reflector.
+    let mut start = 0;
+    while start < k {
+        let bs = block.min(k - start);
+        let mut tile = factors.rb_mut().subrows_mut(0, bs).subcols_mut(start, bs);
+        for inside in 0..bs {
+            let tau = T::recip_real(coeff[start + inside].real_part());
+            tile[(inside, inside)] = T::entity_from_real(tau);
+        }
+        faer::linalg::householder::upgrade_householder_factor(
+            tile,
+            basis.subrows(start, rows - start).subcols(start, bs),
+            bs,
+            1,
+            par.reborrow(),
+        );
+        start += bs;
+    }
+    let matrix = MatMut::from_column_major_slice_mut(T::entity_slice_mut(c), rows, cols);
+    let stack = MemStack::new(mem);
+    if transpose {
+        // `Qᴴ`: the conjugate of the transposed sequence. The real scalars are their own
+        // conjugate, so this is the plain transpose for them, as before.
+        faer::linalg::householder::apply_block_householder_sequence_transpose_on_the_left_in_place_with_conj(
+            basis, factors.as_ref(), Conj::Yes, matrix, par.reborrow(), stack,
+        );
+    } else {
+        faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
+            basis,
+            factors.as_ref(),
+            Conj::No,
+            matrix,
+            par,
+            stack,
+        );
+    }
+}
+
 /// The work estimate a reflector application reports to the batch policy.
 fn apply_work<T: ScalarEntity>(shape: ReflectorShape) -> f64 {
     weighted_muladds::<T>(shape.rows as f64 * shape.cols as f64 * shape.k as f64)
@@ -697,7 +800,6 @@ pub fn apply_reflectors_into<T: FaerScalar>(
             detail: "batch buffers describe different batches",
         });
     }
-    let (apply, block, req) = apply_shape::<T>(shape, transpose);
     let item_muladds = apply_work::<T>(shape);
     let requirement = lane_requirement(
         op,
@@ -716,62 +818,11 @@ pub fn apply_reflectors_into<T: FaerScalar>(
         item_muladds,
         &mut (in_place(c, c_len, "C"),),
         batch::ScratchArena::new(workspace, per_lane),
-        |_par, stack| {
-            let stack = MemStack::new(stack);
-            let (mem, stack) = bytes(stack, req.unaligned_bytes_required());
-            let (factors, _) = zeros::<T::Entity>(
-                stack,
-                block * k,
-                &<T::Entity as faer::traits::ComplexField>::zero_impl(),
-            );
-            ApplyScratch {
-                mem,
-                factors: MatMut::from_column_major_slice_mut(factors, block, k),
-            }
-        },
-        |index, (c,), scratch, mut par| {
-            if !apply {
-                return Ok(());
-            }
-            let ApplyScratch { mem, factors } = scratch;
+        |_par, stack| ApplyScratch::<T::Entity>::new::<T>(shape, transpose, MemStack::new(stack)),
+        |index, (c,), scratch, par| {
             let a = &a[index * a_len..(index + 1) * a_len];
             let coeff = &coeff[index * k..(index + 1) * k];
-            let basis =
-                MatRef::from_column_major_slice(T::entity_slice(a), rows, a_cols).subcols(0, k);
-            // Rebuild faer's denominator form transiently from the state coefficients, and upgrade
-            // each `block`-wide run of them into the compact-WY factor the sequence apply expects:
-            // the per-reflector taus become the block's `T`, so the apply is one blocked update
-            // instead of one rank-one update per reflector.
-            let mut start = 0;
-            while start < k {
-                let bs = block.min(k - start);
-                let mut tile = factors.rb_mut().subrows_mut(0, bs).subcols_mut(start, bs);
-                for inside in 0..bs {
-                    let tau = T::recip_real(coeff[start + inside].real_part());
-                    tile[(inside, inside)] = T::entity_from_real(tau);
-                }
-                faer::linalg::householder::upgrade_householder_factor(
-                    tile,
-                    basis.subrows(start, rows - start).subcols(start, bs),
-                    bs,
-                    1,
-                    par.reborrow(),
-                );
-                start += bs;
-            }
-            let matrix = MatMut::from_column_major_slice_mut(T::entity_slice_mut(c), rows, cols);
-            let stack = MemStack::new(mem);
-            if transpose {
-                // `Qᴴ`: the conjugate of the transposed sequence. The real scalars are their own
-                // conjugate, so this is the plain transpose for them, as before.
-                faer::linalg::householder::apply_block_householder_sequence_transpose_on_the_left_in_place_with_conj(
-                    basis, factors.as_ref(), Conj::Yes, matrix, par.reborrow(), stack,
-                );
-            } else {
-                faer::linalg::householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
-                    basis, factors.as_ref(), Conj::No, matrix, par, stack,
-                );
-            }
+            apply_reflectors_item::<T>(shape, a, coeff, c, transpose, scratch, par);
             Ok(())
         },
     )

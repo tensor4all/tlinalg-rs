@@ -88,6 +88,18 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// `positive = true` convention. Non-finite complex entries also keep phase `1` so NaN/Inf
     /// propagates rather than corrupting finite entries.
     fn positive_gauge(diag: Self::Entity) -> (Self::Entity, Self::Entity, Self::Entity);
+
+    /// `self * rhs`.
+    fn times(self, rhs: Self) -> Self;
+
+    /// The positive-diagonal gauge of a compact Householder state for `diag = R_jj`:
+    /// `(r_phase, q_phase)`, the factors of row `j` of `R` and of column `j` of `Q`.
+    ///
+    /// Moved with the state operations and kept as it was, so the results do not change by a bit:
+    /// `diag / |diag|` for the complex scalars, the sign for the real ones, `1` for a zero, and a
+    /// non-finite complex entry propagates into the phase. [`ScalarEntity::positive_gauge`], the
+    /// gauge of the one-shot QR, rounds differently and keeps phase `1` for a non-finite entry.
+    fn state_phases(diag: Self) -> (Self, Self);
 }
 
 /// The general-eigendecomposition kernels for one scalar, crate-internal despite being `pub` in
@@ -200,6 +212,15 @@ macro_rules! impl_real_scalar {
                     // `diag > 0.0` (including `+inf`) or `NaN`: phase `1`, leave unchanged.
                     (1.0, 1.0, diag)
                 }
+            }
+
+            fn times(self, rhs: Self) -> Self {
+                self * rhs
+            }
+
+            fn state_phases(diag: Self) -> (Self, Self) {
+                let sign = if diag < 0.0 { -1.0 } else { 1.0 };
+                (sign, sign)
             }
         }
     };
@@ -315,6 +336,19 @@ macro_rules! impl_complex_scalar {
                     <$entity>::new(c, -s),
                     <$entity>::new(mag, 0.0),
                 )
+            }
+
+            fn times(self, rhs: Self) -> Self {
+                self * rhs
+            }
+
+            fn state_phases(diag: Self) -> (Self, Self) {
+                let norm = diag.norm();
+                if norm == 0.0 {
+                    (Self::new(1.0, 0.0), Self::new(1.0, 0.0))
+                } else {
+                    (diag.conj() / norm, diag / norm)
+                }
             }
         }
     };
