@@ -12,10 +12,12 @@ arithmetic is the host's, so its results do not change. There is no state type: 
 pair of buffers `compact_factor` writes. Additive; no signature changed.
 
 New module `gauge` (#168), moved from `tenferro-linalg`: `svd_canonical_pivot` and
-`eigh_canonical_pivot` make the largest entry of each singular vector or eigenvector real and
-positive, `qr_positive_diagonal` makes the diagonal of an existing `R` real and non-negative (the
-gauge of `rank_revealing_qr`), and `normalize_eig_vectors` scales the columns of `eig` to unit
-2-norm. All four work in place on a compact batch and need no workspace. New
+`eigh_canonical_pivot` multiply each column by the conjugate of its largest entry divided by its
+computed magnitude (or `-1` for a negative real entry), which makes the largest entry real and
+positive when that phase has unit length; subnormal or overflowing magnitudes need not give a unit
+phase (see the module documentation). `qr_positive_diagonal` makes the diagonal of an existing `R`
+real and non-negative (the gauge of `rank_revealing_qr`), and `normalize_eig_vectors` scales the
+columns of `eig` to unit 2-norm. All four work in place on a compact batch and need no workspace. New
 `NonFiniteRole::EigenvectorColumn`. Additive; no signature changed. The arithmetic is that of
 `tenferro-linalg`, except that `qr_positive_diagonal` follows the same rule as `qr_positive`, which
 is unchanged. Its edge values:
@@ -30,9 +32,10 @@ is unchanged. Its edge values:
   silent zero". Other rows follow their own diagonal entries, so `Q R` as a whole can still change,
   for example through a subnormal one (below);
 - a complex `R_jj` with an infinite or NaN component has the phase `-1` for `-inf` on the real axis
-  and `1` otherwise, so finite entries in the rest of the row and column remain finite (a non-finite
-  entry can still turn NaN through the phase multiplication, for example complex `R_jj = -inf + 0i`
-  applies phase `-1` and `0 * inf` gives NaN);
+  and `1` otherwise, so finite entries in the rest of the row and column remain finite; a non-finite
+  entry there can still turn NaN through the phase multiplication (for example, `R_jj = -inf + 0i`
+  selects phase `-1` and becomes `(+inf, 0)` itself, while a separate `+inf + 0i` entry in its row or
+  column gains a NaN imaginary part);
 - when the norm of a complex `R_jj` is subnormal, the phase need not have unit length, so `Q R` can
   change;
 - a real `+inf`, `-inf` or NaN has the phase `1`, `-1` or `1`.
