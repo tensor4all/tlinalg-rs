@@ -114,7 +114,7 @@ The per-lane live scratch that moved into the borrowed region, family by family:
 | lu (solve) | the factor scratch, plus the solve `MemStack` |
 | full_piv_lu | `Mat` work matrix, four `usize` permutations, faer `MemStack` (factor and solve; the truncated factor uses the same scratch) |
 | qr / qr_positive / rank_revealing_qr | `Mat` work, `Mat` block coefficients, permutation vectors, factor/apply `MemStack`s (`qr_positive` uses the same scratch) |
-| householder compact / apply | `Mat` compact-WY factor, apply `MemStack`; compact factor on a team: one row-slab record per thread |
+| householder compact / apply | `Mat` compact-WY factor, apply `MemStack`; compact factor: one row-slab record per thread of the lane's team, only when both the resolved parallel degree and the block size are at least 2 (an empty batch needs 0 bytes, in 0.17.1 and 0.18.0 alike) |
 | householder append | whole batch: transformed block, trailing block and its coefficients; then the larger of the apply and compact-factor requirements |
 | householder from_factors | whole batch: packed `Q` and its coefficients, its triangular factor, the folded `R`; then the compact-factor requirement |
 | householder q_columns / apply_q_left | as householder apply (the output is the target) |
