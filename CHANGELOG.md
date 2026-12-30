@@ -4,6 +4,13 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 
 ## Unreleased
 
+`householder` gains the compact-state operations that `tenferro-linalg` composed itself (#169):
+`append`, `from_factors`, `extract_r`, `q_columns` and `apply_q_left`, each batched, with a `*_into`
+entry over caller-owned buffers and (except `extract_r`) a `*_workspace` query, plus the shapes
+`AppendShape` and `FromFactorsShape` and the operation name `Op::HouseholderQrApplyQLeft`. The
+arithmetic is the host's, so its results do not change. There is no state type: a state stays the
+pair of buffers `compact_factor` writes. Additive; no signature changed.
+
 `svd_values_into_init` and `eigh_values_into_init` accept initialised `&mut [Real]` outputs for the
 values-only routes, the real type also for complex input, so a safe caller can reuse existing
 storage without `unsafe`. Each shares its body, workspace query, batch ordering and error order

@@ -2,8 +2,8 @@
 //! (`?ormqr`/`?unmqr`).
 //!
 //! Moved from tenferro-linalg's LAPACK backend (same project, MIT OR Apache-2.0). These are the two
-//! numerical kernels under the host's compact/incremental QR state; the state bookkeeping (append,
-//! from-factors, `R` and `Q`-column extraction) stays in the host.
+//! numerical kernels under a compact/incremental QR state; the state operations (append,
+//! from-factors, `R` and `Q`-column extraction) are not provided for LAPACK.
 //!
 //! This is an in-place route: the matrices are compact, column-major and batch-contiguous
 //! `&mut [T]` buffers covering the whole batch, and the workspace is queried once per call and
