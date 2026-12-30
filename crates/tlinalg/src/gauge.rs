@@ -25,10 +25,13 @@
 //!   `R = [t, 2 - 2i]`, whose trailing product is `4`, not `2`.
 //! * `|x|` overflows although `x` is finite, or `x` has an infinite or NaN component:
 //!   [`qr_positive_diagonal`] keeps a unit phase, so only column `j` of `Q R`, the one that holds
-//!   `R_jj`, is affected (next section). [`svd_canonical_pivot`] and [`eigh_canonical_pivot`] do not
-//!   treat these pivots specially: an overflowing `|x|` gives the phase `0`, which clears the column
-//!   and the row, and a non-finite `x` turns them into NaN. Finite columns of unit length have no
-//!   such pivot.
+//!   `R_jj`, is affected (next section), provided that no other multiplied entry overflows. A unit
+//!   phase does not rule that out: it can enlarge one component of a complex entry by up to `√2`.
+//!   With `Q = [1]` and `R = [x, x]`, `x = MAX + MAX i`, the real part of the trailing entry becomes
+//!   `+inf` too, so the trailing product also changes. [`svd_canonical_pivot`] and
+//!   [`eigh_canonical_pivot`] do not treat these pivots specially: an overflowing `|x|` gives the
+//!   phase `0`, which clears the column and the row, and a non-finite `x` turns them into NaN.
+//!   Finite columns of unit length have no such pivot.
 //!
 //! [`normalize_eig_vectors`] rescales the columns and is not a gauge in this sense.
 //!
