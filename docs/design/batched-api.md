@@ -144,9 +144,12 @@ Recorded with the implementation; they refine, not replace, the contract above.
   all four scalar types, at sizes {1, 2, 8}, batches {1, 64} and both input layouts, on a serial
   `Exec`; and each `Vec` wrapper allocates exactly one block of `*_workspace` bytes (zero for
   triangular solve and `extract_r`), independent of the batch. A pooled `Exec` adds the pool's own constant, also
-  independent of the batch. **Exception:** a GEMM large enough to pack uses buffers its backend
-  keeps per thread, so a thread's first call may allocate (the blocked compact Householder update,
-  the fold of `R` in `from_factors`); see "GEMM packing" in `borrowed-workspace.md`.
+  independent of the batch. **Exception:** a GEMM large enough to pack — above 16³ multiply-adds,
+  or any complex product on aarch64 without FCMA — uses buffers its backend keeps per thread, so a
+  thread's first or largest call may allocate (the blocked compact Householder update, the fold of
+  `R` in `from_factors`); on the `t4a-gemm` fallback backend a buffer above the retention cap
+  (`max(L2, L3, 32 MiB)`) is not retained and is allocated on every call; see "GEMM packing" in
+  `borrowed-workspace.md`.
   Worker allocations are observed by `tlinalg_testkit::alloc::allocations_all_threads`, which the
   thread-local counter cannot see.
 * **Output assembly.** A `_into` route writes each item into its own caller-owned slice (compact,

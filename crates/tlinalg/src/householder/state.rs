@@ -527,10 +527,10 @@ pub fn from_factors_workspace<T: FaerScalar>(
 /// folded into the stored `R`, so the product `Q R` is never formed. The reflectors past `q_cols`
 /// are identities, stored as zero vectors with coefficient zero. Workspace contract as
 /// [`crate::qr::qr_into`] ([`from_factors_workspace`]), except for the packing buffers of `T R` and
-/// of the factorization of `Q`: above 16³ multiply-adds the GEMM backend keeps those per thread, so
-/// a thread's first or largest call may allocate them. On the `t4a-gemm` fallback backend a buffer
-/// above the retention cap (the L3 size, at least 32 MiB) is not retained and is allocated on every
-/// call.
+/// of the factorization of `Q`: above 16³ multiply-adds (and for complex products on aarch64
+/// without FCMA, at any size) the GEMM backend keeps those per thread, so a thread's first or
+/// largest call may allocate them. On the `t4a-gemm` fallback backend a buffer above the retention
+/// cap (the larger of L2 and L3, at least 32 MiB) is not retained and is allocated on every call.
 ///
 /// # Errors
 ///

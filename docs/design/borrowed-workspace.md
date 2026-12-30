@@ -141,11 +141,12 @@ wrapper/`_into` timing ratio.
 ## GEMM packing
 
 One kind of scratch is **not** in the caller's workspace. `colmat`'s `matmul` takes no scratch
-argument, so a product large enough to be packed (more than 16³ multiply-adds) packs into buffers
-owned by its GEMM backend. `householder::from_factors` calls it to fold `T R`, and `colmat`'s own
-blocked algorithms call it internally, among them the compact Householder update that factors `Q` in
-the same entry. A workspace for the fold alone would therefore not make `from_factors_into`
-allocation-free. The `*_workspace` queries do not count these buffers.
+argument, so a product large enough to be packed (more than 16³ multiply-adds, and any complex
+product on aarch64 without FCMA) packs into buffers owned by its GEMM backend.
+`householder::from_factors` calls it to fold `T R`, and `colmat`'s own blocked algorithms call it
+internally, among them the compact Householder update that factors `Q` in the same entry. A
+workspace for the fold alone would therefore not make `from_factors_into` allocation-free. The
+`*_workspace` queries do not count these buffers.
 
 What a `*_into` call may then allocate depends on the backend `colmat` selects at run time:
 
@@ -153,13 +154,14 @@ What a `*_into` call may then allocate depends on the backend `colmat` selects a
 |---|---|---|
 | `nano-gemm` | products of at most 16³ multiply-adds (but see the last row) | none |
 | `t4a-private-gemm-x86` | larger products, x86_64 with AVX2 and FMA, or AVX-512 | one buffer per thread, grown when a larger product needs it |
-| `t4a-gemm` | larger products elsewhere, including x86_64 without those features; complex products of any size on aarch64 without FCMA | buffers per thread, grown likewise; one above the retention cap (the L3 size, at least 32 MiB) is allocated for each product |
+| `t4a-gemm` | larger products elsewhere, including x86_64 without those features; complex products of any size on aarch64 without FCMA | buffers per thread, grown likewise; one above the retention cap (the larger of L2 and L3, at least 32 MiB) is allocated for each product |
 
 The process's first packed product also detects the cache sizes, a one-time cost that allocates. Below the
 retention cap, a repeated call on a warm thread allocates nothing, and a first call allocates a
 number of times that does not depend on the batch. `from_factors_packing_allocates_once_per_thread`
 pins both on whichever backend the host selects. A host that needs a thread's first call to be free
-of allocations has to warm that thread up with a product of the largest shape.
+of allocations has to warm that thread up with a product of the largest shape, up to the retention
+cap; a product above the cap is not retained and allocates on every call.
 
 ## Compatibility with 0.3.0
 
