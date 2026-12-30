@@ -50,7 +50,7 @@
 //!
 //! | `R_jj` | phase | new `R_jj` |
 //! |---|---|---|
-//! | zero of either sign (real, or in either complex part) | `1` | `+0.0` |
+//! | real zero of either sign, or complex zero with both components zero | `1` | `+0.0` |
 //! | real, or complex with a zero imaginary part; `±inf` included | the sign, `±1` | `\|R_jj\|` |
 //! | complex, off the real axis, `\|R_jj\|` finite and normal | `R_jj / \|R_jj\|` | exactly `(\|R_jj\|, 0)` |
 //! | complex, off the real axis, `\|R_jj\|` subnormal | `R_jj / \|R_jj\|`, which need not have unit length (see above) | exactly `(\|R_jj\|, 0)` |
@@ -58,8 +58,9 @@
 //! | complex, off the real axis, with an infinite or NaN component | `1` | unchanged |
 //! | NaN, real or with a zero imaginary part | `1` | NaN |
 //!
-//! The phase is never zero, so finite input is not cleared, and a non-finite `R_jj` does not spread to the rest of
-//! its row or to `Q`.
+//! The phase is never zero, so finite input is not cleared, and a non-finite `R_jj` leaves finite entries in
+//! the rest of its row and of its column of `Q` finite; nothing is promised for entries that are already
+//! non-finite.
 
 use crate::batch::{self, in_place, ScratchArena, Work};
 use crate::scalar::ScalarEntity;
@@ -97,8 +98,8 @@ fn scale<'a, T: ScalarEntity>(values: impl IntoIterator<Item = &'a mut T>, facto
 /// Per item, `u` holds the column-major `m x k` left factor and `vh` the `k x n` factor `Vᴴ`. The
 /// pivot of column `j` of `U` is its first entry of largest magnitude; the column is multiplied by
 /// the unit phase that makes the pivot real and positive, and row `j` of `Vᴴ` by the conjugate
-/// phase, so `U S Vᴴ` is unchanged up to rounding, except at the extreme complex pivots listed in
-/// the [module documentation](self#when-the-product-is-preserved). A column whose pivot is zero is
+/// phase, so `U S Vᴴ` is unchanged up to rounding under the conditions stated in the
+/// [module documentation](self#when-the-product-is-preserved). A column whose pivot is zero is
 /// left alone, and so is an item with a zero dimension. The singular values are not needed: no
 /// gauge changes them.
 ///
@@ -160,8 +161,8 @@ pub fn svd_canonical_pivot<T: FaerScalar>(
 /// Canonical-pivot gauge of every `n x n` eigenvector matrix of a batch, in place.
 ///
 /// The pivot of a column is its first entry of largest magnitude; the column is multiplied by the
-/// unit phase that makes the pivot real and positive, so `V Λ Vᴴ` is unchanged up to rounding,
-/// except at the extreme complex pivots listed in the
+/// unit phase that makes the pivot real and positive, so `V Λ Vᴴ` is unchanged up to rounding
+/// under the conditions stated in the
 /// [module documentation](self#when-the-product-is-preserved). A column whose pivot is zero is left
 /// alone.
 ///
