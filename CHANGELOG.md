@@ -5,7 +5,8 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 ## tlinalg 0.18.0
 
 Minor, not patch: the public API grows by a module and five state operations (#170, #171), and
-`householder::compact_factor*` rounds differently on a team and needs a larger workspace (#162).
+`householder::compact_factor*` rounds differently on a team and needs a larger workspace for a
+nonempty batch (#162).
 Nothing is removed and no signature changed. No dependency requirement changed.
 
 New public names:
@@ -19,7 +20,7 @@ New public names:
 - `svd::svd_values_into_init` and `eigh::eigh_values_into_init` (#164).
 
 Changed on an existing path (#162), below: the rounding of `householder::compact_factor*` on a team of
-two or more, and the bytes `compact_factor_workspace` asks for.
+two or more, and the bytes `compact_factor_workspace` asks for when the batch is not empty.
 
 Changed value (#171): `Op::HouseholderQrApplyQLeft` stands before `Op::Eigh`, so `op as usize` is one
 larger than in 0.17.1 for `Eigh`, `EighValues`, `Eig`, `EigValues`, `LuFactor`, `LuSolvePrepared` and
@@ -77,10 +78,13 @@ the column length per thread chooses. One thread, a token without a team, and pa
 result depends on the thread count within rounding; on a team it now also differs from 0.17.1, by about
 as much as 0.17.1 differs between a team and one thread; residual and orthogonality stay at the same
 level.
-`compact_factor_workspace` returns more bytes than 0.17.1 for every token: about 120 to 250 for a
-lane without a team (alignment), plus one slab record per thread on a team. A buffer sized with
-0.17.1 is refused with `Error::InsufficientWorkspace`, so query it with the token of the call, as its
-contract already asks. `qr` and `rank_revealing_qr` do not reach this panel and are unchanged.
+`compact_factor_workspace` returns more bytes than 0.17.1 for every nonempty batch, with a serial
+token too: about 120 to 250 per lane (alignment), plus one slab record per thread of the lane's team
+only when both the resolved parallel degree and the block size are at least 2. An empty batch
+(`batch == 0`) needs 0 bytes in both releases, so its buffer is not refused. For a nonempty batch a
+buffer sized with 0.17.1 is refused with `Error::InsufficientWorkspace`, so every caller, serial ones
+included, must query the size again, with the token of the call, as the contract already asks. `qr`
+and `rank_revealing_qr` do not reach this panel and are unchanged.
 
 ## tlinalg 0.17.1
 
