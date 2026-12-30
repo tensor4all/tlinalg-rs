@@ -103,7 +103,7 @@ fn scale<'a, T: ScalarEntity>(values: impl IntoIterator<Item = &'a mut T>, facto
 /// Per item, `u` holds the column-major `m x k` left factor and `vh` the `k x n` factor `Vᴴ`. The
 /// pivot of column `j` of `U` is its first entry of largest magnitude. The column is multiplied by
 /// `-1` for a negative real pivot and by the conjugate of the pivot divided by its computed
-/// magnitude for a nonzero complex pivot; row `j` of `Vᴴ` is multiplied by the conjugate of the
+/// magnitude for a nonzero complex magnitude; row `j` of `Vᴴ` is multiplied by the conjugate of the
 /// same phase. The pivot becomes real and positive when that phase has unit length; subnormal or
 /// overflowing magnitudes need not give such a phase, and the [module
 /// documentation](self#when-the-product-is-preserved) describes these and the other cases,
@@ -170,7 +170,7 @@ pub fn svd_canonical_pivot<T: FaerScalar>(
 ///
 /// The pivot of a column is its first entry of largest magnitude. The column is multiplied by `-1`
 /// for a negative real pivot and by the conjugate of the pivot divided by its computed magnitude for
-/// a nonzero complex pivot. The pivot becomes real and positive when that phase has unit length;
+/// a nonzero complex magnitude. The pivot becomes real and positive when that phase has unit length;
 /// subnormal or overflowing magnitudes need not give such a phase, and the [module
 /// documentation](self#when-the-product-is-preserved) describes these and the other cases,
 /// including when `V Λ Vᴴ` is preserved up to rounding. A column whose pivot is zero is left alone.
