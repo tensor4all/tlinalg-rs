@@ -5,7 +5,7 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 ## tlinalg 0.18.0
 
 Minor, not patch: the public API grows by a module and five state operations (#170, #171), and
-`householder::compact_factor*` returns different last bits on a team (#162). Nothing is removed and no
+`householder::compact_factor*` rounds differently on a team and needs a larger workspace (#162). Nothing is removed and no
 signature changed. No dependency requirement changed.
 
 New public names:
@@ -18,7 +18,8 @@ New public names:
   `apply_q_left_workspace`, `AppendShape`, `FromFactorsShape`; and `Op::HouseholderQrApplyQLeft`.
 - `svd::svd_values_into_init` and `eigh::eigh_values_into_init` (#164).
 
-Changed on an existing path: `householder::compact_factor*` on a team of two or more (#162), below.
+Changed on an existing path (#162), below: the rounding of `householder::compact_factor*` on a team of
+two or more, and the bytes `compact_factor_workspace` asks for.
 
 `householder` gains the compact-state operations that `tenferro-linalg` composed itself (#169):
 `append`, `from_factors`, `extract_r`, `q_columns` and `apply_q_left`, each batched, with a `*_into`
@@ -66,11 +67,13 @@ computed. Additive; no signature changed (#161).
 `householder::compact_factor*` on a team factors each reflector panel in one parallel region instead
 of one per reflector (#143). A tall panel is split into fixed row slabs, a short one into columns;
 the column length per thread chooses. One thread, a token without a team, and panels with fewer than
-24 rows per thread keep the previous code. No signature or convention changes. As before, the last
-bits of the result may differ with the thread count; they also differ from 0.17.1 on a team. A team
-of two or more makes `compact_factor_workspace` return more bytes (one slab record per thread), so
-query it with the token of the call, as its contract already asks. `qr` and `rank_revealing_qr` do
-not reach this panel and are unchanged.
+24 rows per thread keep the previous code. No signature or convention changes. As before, the
+result depends on the thread count within rounding; on a team it now also differs from 0.17.1, by as
+much as 0.17.1 differs between a team and one thread, with the same residual and orthogonality.
+`compact_factor_workspace` returns more bytes than 0.17.1 for every token: about 120 to 250 for a
+lane without a team (alignment), plus one slab record per thread on a team. A buffer sized with
+0.17.1 is refused with `Error::InsufficientWorkspace`, so query it with the token of the call, as its
+contract already asks. `qr` and `rank_revealing_qr` do not reach this panel and are unchanged.
 
 ## tlinalg 0.17.1
 
