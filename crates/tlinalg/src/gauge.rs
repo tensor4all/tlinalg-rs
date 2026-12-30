@@ -16,9 +16,14 @@
 //! The gauges multiply one factor by a phase and the other by its conjugate. For real factors the
 //! phase is `±1` and, when all entries of the two factors are finite and no product overflows, the
 //! products they stand for (`U S Vᴴ`, `V Λ Vᴴ`, `Q R`) do not change. For
-//! complex factors the phase is computed as `x / |x|` from the pivot or diagonal entry `x`, and the
-//! products are unchanged up to rounding when `|x|` is zero or a finite normal number, all entries of
-//! the two factors are finite and no product overflows. The other cases return no error:
+//! complex factors, an ordinary nonzero finite entry `x` selects different multipliers: the
+//! canonical-pivot gauges multiply the pivot column by `conj(x) / |x|` (and row `j` of `Vᴴ` by its
+//! conjugate for SVD), while the positive-diagonal gauge multiplies column `j` of `Q` by the
+//! unconjugated phase `x / |x|` (and row `j` of `R` by its conjugate), under its own rules below.
+//! When all entries of the two factors are finite and no product overflows, the products are
+//! unchanged up to rounding. Zero pivots are left alone by the canonical-pivot gauges; the
+//! positive-diagonal gauge gives a zero diagonal entry phase `1`, and its overflow and non-finite
+//! cases are described below. The other cases return no error:
 //!
 //! * `|x|` is subnormal: it has too few bits for a phase of unit length, and the product can change
 //!   substantially. At the smallest subnormal `t`, `x = t (1 + i)` has the rounded magnitude `t` and
@@ -104,12 +109,12 @@ fn scale<'a, T: ScalarEntity>(values: impl IntoIterator<Item = &'a mut T>, facto
 /// pivot of column `j` of `U` is its first entry of largest magnitude. The column is multiplied by
 /// `-1` for a negative real pivot and by the conjugate of the pivot divided by its computed
 /// magnitude for a nonzero complex magnitude; row `j` of `Vᴴ` is multiplied by the conjugate of the
-/// same phase. The pivot becomes real and positive when that phase has unit length; subnormal or
-/// overflowing magnitudes need not give such a phase, and the [module
-/// documentation](self#when-the-product-is-preserved) describes these and the other cases,
-/// including when `U S Vᴴ` is preserved up to rounding. A column whose pivot is zero is left alone,
-/// and so is an item with a zero dimension. The singular values are not needed: no gauge changes
-/// them.
+/// same phase. The pivot becomes real and positive up to rounding when that phase has unit length
+/// (its imaginary component need not be exactly zero); subnormal or overflowing magnitudes need not
+/// give such a phase, and the [module documentation](self#when-the-product-is-preserved) describes
+/// these and the other cases, including when `U S Vᴴ` is preserved up to rounding. A column whose
+/// pivot is zero is left alone, and so is an item with a zero dimension. The singular values are not
+/// needed: no gauge changes them.
 ///
 /// # Errors
 ///
@@ -170,8 +175,9 @@ pub fn svd_canonical_pivot<T: FaerScalar>(
 ///
 /// The pivot of a column is its first entry of largest magnitude. The column is multiplied by `-1`
 /// for a negative real pivot and by the conjugate of the pivot divided by its computed magnitude for
-/// a nonzero complex magnitude. The pivot becomes real and positive when that phase has unit length;
-/// subnormal or overflowing magnitudes need not give such a phase, and the [module
+/// a nonzero complex magnitude. The pivot becomes real and positive up to rounding when that phase
+/// has unit length (its imaginary component need not be exactly zero); subnormal or overflowing
+/// magnitudes need not give such a phase, and the [module
 /// documentation](self#when-the-product-is-preserved) describes these and the other cases,
 /// including when `V Λ Vᴴ` is preserved up to rounding. A column whose pivot is zero is left alone.
 ///

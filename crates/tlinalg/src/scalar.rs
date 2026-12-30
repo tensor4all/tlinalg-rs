@@ -81,8 +81,15 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     fn entity_mul(lhs: Self::Entity, rhs: Self::Entity) -> Self::Entity;
 
     /// Positive-diagonal gauge factors for one diagonal entry `diag = R_jj`:
-    /// `(phase, conj_phase, positive_diag)` such that `|phase| = 1`, `conj_phase = conj(phase)`,
-    /// and `positive_diag = conj_phase * diag` is real and non-negative (`+0.0` for zero).
+    /// `(phase, conj_phase, positive_diag)`, where `phase` is the intended rotation of column `j`
+    /// of `Q`, `conj_phase = conj(phase)` is the intended rotation of row `j` of `R`, and
+    /// `positive_diag` is the replacement written to `R_jj`. In the ordinary finite nonzero case
+    /// `phase` has unit length, and `positive_diag` is the intended result of `conj_phase * diag`
+    /// and is real and non-negative (`+0.0` for zero). It is not necessarily computed by that
+    /// product: for a subnormal complex magnitude the phase need not have unit length and
+    /// `positive_diag` is the computed magnitude `(|diag|, 0)` written directly, while for a
+    /// complex diagonal off the real axis with an infinite or NaN component `phase` is `1` and
+    /// `positive_diag` is the diagonal unchanged (so it need not be real or non-negative).
     ///
     /// Zero diagonal entries receive phase `1` (no change), matching MatrixAlgebraKit's
     /// `positive = true` convention. Non-finite complex entries also keep phase `1` (except `-inf`
@@ -108,9 +115,10 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// one is evaluated in `f64`, which orders near-ties of `Complex32` entries differently.
     fn pivot_magnitude(self) -> Self::Real;
 
-    /// The factor that turns this pivot into a non-negative real number when the returned factor has
-    /// unit length, or `None` when the canonical-pivot gauges of [`crate::gauge`] leave the pivot
-    /// alone. The positive-diagonal gauge uses [`ScalarEntity::positive_gauge`] instead.
+    /// The factor that turns this pivot into a real and non-negative number up to rounding when the
+    /// returned factor has unit length (its imaginary component need not be exactly zero), or `None`
+    /// when the canonical-pivot gauges of [`crate::gauge`] leave the pivot alone. The
+    /// positive-diagonal gauge uses [`ScalarEntity::positive_gauge`] instead.
     ///
     /// Real: `-1` for `x < 0`, otherwise `None` (both zeros and NaN included). Complex:
     /// `conj(x) / |x|`, and `None` only for `|x| == 0`; a non-finite or overflowing `|x|` is not
