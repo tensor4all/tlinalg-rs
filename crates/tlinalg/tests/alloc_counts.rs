@@ -1283,6 +1283,205 @@ fn into_is_allocation_free_for_every_family_and_layout() {
     dtype_battery!(Complex64, f64, Complex64);
 }
 
+/// The compact-state operations (tlinalg-rs#169): each `*_into` allocates nothing and each `Vec`
+/// wrapper with warm outputs one workspace block (none for `extract_r`), at any batch size.
+fn state_operations_allocate_nothing<T: TestScalar + tlinalg::FaerScalar>() {
+    use tlinalg::householder::*;
+    let seq = &mut Exec::serial();
+    for (n, batch) in [(1, 1), (2, 1), (8, 1), (1, 64), (2, 64), (8, 64)] {
+        // A tall state gains reflectors, a wide one only columns of `R`.
+        for (rows, cols) in [(2 * n, n), (n, 2 * n)] {
+            let k = rows.min(cols);
+            let a = tlinalg_testkit::batch_of::<T>(rows, cols, batch, 1);
+            let block = tlinalg_testkit::batch_of::<T>(rows, n, batch, 2);
+            let c = tlinalg_testkit::batch_of::<T>(k, n, batch, 3);
+            let r = vec![T::default(); k * cols * batch];
+            let (mut packed, mut coeff) = (a, Vec::new());
+            let op = Op::HouseholderQr;
+            compact_factor(op, rows, cols, batch, &mut packed, &mut coeff, seq).unwrap();
+            let (packed, coeff) = (&packed[..], &coeff[..]);
+            let q = &packed[..rows * k * batch];
+            let uninit = |len: usize| vec![MaybeUninit::<T>::uninit(); len * batch];
+            let scratch = |bytes: usize| vec![MaybeUninit::<u8>::uninit(); bytes];
+            let mut counts = Vec::new();
+
+            let shape = AppendShape {
+                rows,
+                cols,
+                block_cols: n,
+            };
+            let (mut p, mut h) = (uninit(rows * (cols + n)), uninit(rows.min(cols + n)));
+            let mut ws = scratch(append_workspace::<T>(shape, batch, seq).unwrap());
+            let op = Op::HouseholderQrAppend;
+            let into = steady(|| {
+                let (p, h) = (&mut p, &mut h);
+                append_into(op, shape, batch, packed, coeff, &block, p, h, &mut ws, seq).unwrap()
+            });
+            let (mut p, mut h) = (Vec::new(), Vec::new());
+            let wrapper = steady(|| {
+                let (p, h) = (&mut p, &mut h);
+                append(op, shape, batch, packed, coeff, &block, p, h, seq).unwrap()
+            });
+            counts.push(("append", into, wrapper, 1));
+
+            let mut out = uninit(k * cols);
+            let op = Op::HouseholderQrR;
+            let into = steady(|| {
+                extract_r_into(op, rows, cols, batch, packed, true, &mut out, seq).unwrap()
+            });
+            let mut out = Vec::new();
+            let wrapper =
+                steady(|| extract_r(op, rows, cols, batch, packed, true, &mut out, seq).unwrap());
+            counts.push(("extract_r", into, wrapper, 0));
+
+            let mut out = uninit(rows * rows);
+            let all = 0..rows;
+            let bytes = q_columns_workspace::<T>(rows, cols, all.clone(), batch, seq).unwrap();
+            let mut ws = scratch(bytes);
+            let op = Op::HouseholderQrQColumns;
+            let into = steady(|| {
+                let (all, out, ws) = (all.clone(), &mut out, &mut ws);
+                q_columns_into(
+                    op, rows, cols, all, batch, packed, coeff, true, out, ws, seq,
+                )
+                .unwrap()
+            });
+            let mut out = Vec::new();
+            let wrapper = steady(|| {
+                let (all, out) = (all.clone(), &mut out);
+                q_columns(op, rows, cols, all, batch, packed, coeff, true, out, seq).unwrap()
+            });
+            counts.push(("q_columns", into, wrapper, 1));
+
+            let mut out = uninit(rows * n);
+            let mut ws = scratch(apply_q_left_workspace::<T>(rows, cols, n, batch, seq).unwrap());
+            let op = Op::HouseholderQrApplyQLeft;
+            let into = steady(|| {
+                let (out, ws) = (&mut out, &mut ws);
+                apply_q_left_into(
+                    op, rows, cols, n, batch, packed, coeff, &c, true, out, ws, seq,
+                )
+                .unwrap()
+            });
+            let mut out = Vec::new();
+            let wrapper = steady(|| {
+                let out = &mut out;
+                apply_q_left(op, rows, cols, n, batch, packed, coeff, &c, true, out, seq).unwrap()
+            });
+            counts.push(("apply_q_left", into, wrapper, 1));
+
+            let shape = FromFactorsShape {
+                rows,
+                q_cols: k,
+                cols,
+            };
+            let (mut p, mut h) = (uninit(rows * cols), uninit(k));
+            let mut ws = scratch(from_factors_workspace::<T>(shape, batch, seq).unwrap());
+            let op = Op::HouseholderQrFromFactors;
+            let into = steady(|| {
+                let (p, h) = (&mut p, &mut h);
+                from_factors_into(op, shape, batch, q, &r, p, h, &mut ws, seq).unwrap()
+            });
+            let (mut p, mut h) = (Vec::new(), Vec::new());
+            let wrapper = steady(|| {
+                let (p, h) = (&mut p, &mut h);
+                from_factors(op, shape, batch, q, &r, p, h, seq).unwrap()
+            });
+            counts.push(("from_factors", into, wrapper, 1));
+            for (name, into, wrapper, blocks) in counts {
+                let what = format!("{name} {rows}x{cols}, batch {batch}");
+                assert_eq!(into, 0, "{what}: `_into`");
+                assert_eq!(wrapper, blocks, "{what}: wrapper");
+            }
+        }
+    }
+}
+
+#[test]
+fn state_operations_are_allocation_free() {
+    let _guard = serialised();
+    state_operations_allocate_nothing::<f32>();
+    state_operations_allocate_nothing::<f64>();
+    state_operations_allocate_nothing::<Complex32>();
+    state_operations_allocate_nothing::<Complex64>();
+}
+
+/// Allocations of the first and of the third `from_factors_into` call on a **new** thread, for a
+/// fold above the small-product threshold of colmat's GEMM (16³ multiply-adds).
+fn packed_fold_allocations<T: TestScalar + tlinalg::FaerScalar>(batch: usize) -> (usize, usize) {
+    use tlinalg::householder::{from_factors_into, from_factors_workspace, FromFactorsShape};
+    let shape = FromFactorsShape {
+        rows: 48,
+        q_cols: 32,
+        cols: 40,
+    };
+    let FromFactorsShape { rows, q_cols, cols } = shape;
+    assert!(q_cols * q_cols * cols > 16 * 16 * 16);
+    let work = move || {
+        let seq = &mut Exec::serial();
+        let q = tlinalg_testkit::batch_of::<T>(rows, q_cols, batch, 1);
+        let mut r = tlinalg_testkit::batch_of::<T>(q_cols, cols, batch, 2);
+        for (index, value) in r.iter_mut().enumerate() {
+            if index % q_cols > (index / q_cols) % cols {
+                *value = T::default();
+            }
+        }
+        let mut packed = vec![MaybeUninit::<T>::uninit(); rows * cols * batch];
+        let mut coeff = vec![MaybeUninit::<T>::uninit(); rows.min(cols) * batch];
+        let bytes = from_factors_workspace::<T>(shape, batch, seq).unwrap();
+        let mut ws = vec![MaybeUninit::<u8>::uninit(); bytes];
+        let op = Op::HouseholderQrFromFactors;
+        let mut count = || {
+            allocations(|| {
+                let (p, h) = (&mut packed, &mut coeff);
+                from_factors_into(op, shape, batch, &q, &r, p, h, &mut ws, seq).unwrap()
+            })
+        };
+        let first = count();
+        count();
+        (first, count())
+    };
+    std::thread::spawn(work).join().unwrap()
+}
+
+/// The exception to "`*_into` allocates nothing" (docs/design/borrowed-workspace.md, "GEMM
+/// packing"): a product above the small-product threshold packs into buffers its backend keeps per
+/// thread, not into the caller's workspace. Below the backend's retention cap, a thread's first
+/// call allocates them, a number of times that does not depend on the batch, and a repeated call
+/// allocates nothing. The retention cap itself is not covered here.
+///
+/// The backend's host detection is a cost of the process, not of the thread or the batch, so it is
+/// paid before anything is counted: the cache sizes in the first packed product, and on Apple aarch64
+/// the SME probe of `t4a-gemm` in the first one of each real precision.
+///
+/// This holds for every backend, so nothing here asks which one the host dispatches to.
+#[test]
+fn from_factors_packing_allocates_once_per_thread() {
+    fn check<T: TestScalar + tlinalg::FaerScalar>() {
+        let name = core::any::type_name::<T>();
+        let (first_one, warm_one) = packed_fold_allocations::<T>(1);
+        let (first_many, warm_many) = packed_fold_allocations::<T>(64);
+        println!("from_factors {name}: first call {first_one} (batch 1), {first_many} (batch 64)");
+        assert!(
+            first_one > 0,
+            "{name}: a cold call allocated no packing buffers"
+        );
+        assert_eq!((warm_one, warm_many), (0, 0), "{name}: a warm call");
+        assert_eq!(
+            first_one, first_many,
+            "{name}: a first call grows with the batch"
+        );
+    }
+    let _guard = serialised();
+    // One product per real precision; a complex product uses the detection of its real type.
+    packed_fold_allocations::<f64>(1);
+    packed_fold_allocations::<f32>(1);
+    check::<f32>();
+    check::<f64>();
+    check::<Complex32>();
+    check::<Complex64>();
+}
+
 /// Test 7: a pooled `Exec` adds the pool's own fixed cost (one scratch chunk per lane, task
 /// creation), not a per-item cost, so the count is the same for batch 2 and batch 64.
 #[test]
@@ -1484,9 +1683,9 @@ fn an_undersized_workspace_is_refused_before_any_write() {
 // ---------------------------------------------------------------------------------------------
 
 /// The faer matmul backend this host dispatches to for an `m x n x k` product, mirroring
-/// `t4a-faer-0.24.6/src/linalg/matmul/mod.rs`: `nano-gemm` at or below the 16³ threshold, then
-/// `private-gemm-x86` on x86_64 when AVX2+FMA or AVX-512 is available, else the crates.io `gemm`
-/// fallback (the one whose `gemm-common` packing is tcontract-rs#121's subject).
+/// `colmat-0.37.1/src/linalg/matmul/mod.rs`: `nano-gemm` at or below the 16³ threshold, then
+/// `private-gemm-x86` on x86_64 when AVX2+FMA or AVX-512 is available, else the `t4a-gemm`
+/// fallback.
 #[cfg(target_arch = "x86_64")]
 fn matmul_backend(mnk: usize) -> &'static str {
     if mnk <= 16 * 16 * 16 {
@@ -1497,7 +1696,7 @@ fn matmul_backend(mnk: usize) -> &'static str {
     {
         "private-gemm-x86"
     } else {
-        "gemm (crates.io 0.19, gemm-common packing)"
+        "t4a-gemm (fallback)"
     }
 }
 
@@ -1555,14 +1754,13 @@ fn compact_factor_allocs(n: usize, batch: usize) -> usize {
 /// The blocked compact-Householder trailing update runs through faer's matmul, whose dispatch
 /// depends on the host:
 ///
-/// * `nano-gemm` (at or below the 16³ threshold) and `private-gemm-x86` (x86_64 with AVX2+FMA or
-///   AVX-512) need no heap buffer, so the bound there is **zero** and the count must not grow with
-///   the batch: a regression that adds a packing buffer per call fails here;
-/// * the crates.io `gemm 0.19` fallback (x86_64 without those features) packs into a per-call
-///   buffer vector (`gemm-common-0.19.0/src/gemm.rs:490`), so its cost is **per GEMM invocation** —
-///   one trailing update per compact-Householder block, per item. That is exactly what
-///   tcontract-rs#121 has to remove, so this test pins that behaviour as an upper bound and does
-///   **not** demand batch independence from it.
+/// * `nano-gemm` (at or below the 16³ threshold) needs no heap buffer and `private-gemm-x86` (x86_64
+///   with AVX2+FMA or AVX-512) reuses one per thread, so the warm bound there is **zero** and the
+///   count must not grow with the batch: a regression that adds a packing buffer per call fails
+///   here;
+/// * the `t4a-gemm` fallback (x86_64 without those features) also reuses its buffers per thread
+///   since the locked 0.21 (warm count zero), but `gemm 0.19` packed into a new one per GEMM
+///   invocation (tcontract-rs#121). The looser per-item bound below dates from that version.
 ///
 /// The measured backend is printed.
 ///
@@ -1582,8 +1780,8 @@ fn gemm_path_allocations_are_a_pinned_upper_bound() {
         println!(
             "compact_factor n={n}: batch 1 = {one}, batch 64 = {many} (matmul backend: {backend})"
         );
-        if backend.starts_with("gemm (crates.io") {
-            // One `gemm-common` packing vector per GEMM invocation: at most one trailing update per
+        if backend.starts_with("t4a-gemm") {
+            // One packing buffer per GEMM invocation: at most one trailing update per
             // 16-column block, so `n / 16` invocations per item. Pinned per item and per shape.
             let per_item = n.div_ceil(16) + 1;
             assert!(
@@ -1610,12 +1808,11 @@ fn gemm_path_allocations_are_a_pinned_upper_bound() {
 
 /// The zero-allocation assertion this site is working toward, kept separately from the active bound.
 ///
-/// On this host's `private-gemm-x86` path it already holds. It is `#[ignore]`d because the
-/// crates.io `gemm 0.19` fallback (and `nano-gemm` per item on other architectures) packs into
-/// per-call buffers, so the assertion is a gate only once tcontract-rs#121 lands — and the pointer
-/// is what keeps this test from being deleted as unreachable.
+/// It holds on `private-gemm-x86` and on the `t4a-gemm` 0.21 fallback. It stays `#[ignore]`d until
+/// tcontract-rs#121, about the per-call buffers of `gemm 0.19`, is closed — and the pointer is what
+/// keeps this test from being deleted as unreachable.
 #[test]
-#[ignore = "waits for tcontract-rs#121 (crates.io gemm 0.19 packs into per-call buffers)"]
+#[ignore = "waits for tcontract-rs#121 (per-call packing buffers)"]
 #[cfg(target_arch = "x86_64")]
 fn gemm_path_is_allocation_free() {
     let _guard = serialised();

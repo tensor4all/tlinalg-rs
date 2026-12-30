@@ -58,6 +58,8 @@ are expressed as work rather than as a size. The estimates distinguish the actua
 | triangular_solve | `n^2 k/2`, `k` the solved RHS count |
 | qr / rank_revealing_qr | `m n k - k^3/3` |
 | compact_factor / apply_reflectors | `rows * cols * reflectors` |
+| householder q_columns / apply_q_left | as apply_reflectors |
+| householder append / from_factors | one decision per stage: apply_reflectors, compact_factor, and `q_cols^2 cols` for the fold of `R` (not weighted for a complex scalar) |
 | eigh / eig | `n^3` |
 | svd | `m n k` |
 | packed_lu factor | `m n k - (m+n) k^2/2 + k^3/3` |
@@ -67,7 +69,7 @@ are expressed as work rather than as a size. The estimates distinguish the actua
 `qr`, `eigh` and `svd` carry a `payback_share` below one; every other row reports `Work::all` (a
 share of one).
 
-Every estimate is scaled by the scalar's weight (4 for a complex multiply-add). A prepared packed
+Except where noted, every estimate is scaled by the scalar's weight (4 for a complex multiply-add). A prepared packed
 solve is deliberately **not** charged for a factorization it does not run.
 
 ## Partition and execution

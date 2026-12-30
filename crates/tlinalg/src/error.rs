@@ -51,6 +51,8 @@ pub enum Op {
     HouseholderQrR,
     /// Householder QR `Q` column extraction.
     HouseholderQrQColumns,
+    /// Product of the thin Householder QR `Q` and a block.
+    HouseholderQrApplyQLeft,
     /// Hermitian eigendecomposition.
     Eigh,
     /// Hermitian eigenvalues only.
@@ -90,6 +92,7 @@ impl Op {
             Self::HouseholderQrAppend => "householder_qr_append",
             Self::HouseholderQrR => "householder_qr_r",
             Self::HouseholderQrQColumns => "householder_qr_q_columns",
+            Self::HouseholderQrApplyQLeft => "householder_qr_apply_q_left",
             Self::Eigh => "eigh",
             Self::EighValues => "eigh_values",
             Self::Eig => "eig",

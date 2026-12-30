@@ -450,6 +450,23 @@ impl<U> Sink<'_, U> {
         self.pos += 1;
     }
 
+    /// Write the next `values.len()` elements. Panics (safely) past the chunk end.
+    pub(crate) fn push_slice(&mut self, values: &[U])
+    where
+        U: Copy,
+    {
+        let start = self.pos;
+        self.pos += values.len();
+        match &mut self.buf {
+            Chunk::Uninit(buf) => {
+                for (slot, &value) in buf[start..self.pos].iter_mut().zip(values) {
+                    slot.write(value);
+                }
+            }
+            Chunk::Init(buf) => buf[start..self.pos].copy_from_slice(values),
+        }
+    }
+
     /// Write the next `len` elements as `value(0), ..., value(len - 1)` and return them, now
     /// initialised, for the kernel to update in place. Panics (safely) past the chunk end.
     pub(crate) fn fill(&mut self, len: usize, mut value: impl FnMut(usize) -> U) -> &mut [U] {

@@ -65,7 +65,9 @@ becomes the batched API; its fan-out moves from tenferro into tlinalg).
 ## Host (tenferro) keeps
 
 Resource ownership/admission, dtype/placement dispatch, tensor construction, QR gauges, RRQR rank
-decision, Householder append/from-factors/gemm, negative-stride rejection, error mapping.
+decision, negative-stride rejection, error mapping.
+
+The compact Householder state operations were on this list until #169; see the addendum below.
 
 ## Behaviour change to record
 
@@ -91,6 +93,27 @@ route is now tlinalg's. Host forced strategies and custom thresholds are express
   in-place semantics.
 * Outputs created by the library (`Vec`s) are always compact with one flattened batch extent; the
   host reshapes them to the batch shape it owns.
+
+## Addendum: compact Householder state operations (#169)
+
+The one-route redesign (tensor4all/tenferro-rs#3453, stage 2) moves append, from-factors, `R`
+extraction, `Q` columns and `Q B` from the host into `householder`, on top of `compact_factor` and
+`apply_reflectors`.
+
+* **No state type.** A state is the pair `(packed, coeff)` of compact, batch-contiguous buffers the
+  host owns, the same buffers `compact_factor` writes. Every operation is a function over slices, in
+  the usual `*_workspace` / `*_into` / `Vec` forms. A state type here would own or borrow storage
+  that the host keeps in its own containers (placement, device memory, derivatives), so the host
+  would wrap it again.
+* **Fresh outputs.** `append` writes a new state; the old one stays valid. Nothing updates a state in
+  place except `compact_factor`, which factors a copy the host makes.
+* **Stages keep their own route.** `append` (apply `Qᴴ`, factor the trailing rows) and `from_factors`
+  (factor `Q`, fold `T R`) run each stage over the whole batch with that stage's own batch decision,
+  so one item has the width it had when the host composed the stages. The price is a workspace that
+  grows with the batch, since the intermediate matrices of every item are alive between stages.
+* **The gauge is not `qr_positive`'s.** The state operations keep the phase the host used,
+  `R_jj / |R_jj|` with a non-finite entry propagating, so the move changes no bit.
+* `extract_r` reads no coefficients and takes no workspace, so it has no `*_workspace` query.
 
 ## Implementation notes (tlinalg)
 
@@ -120,9 +143,14 @@ Recorded with the implementation; they refine, not replace, the contract above.
   nothing. `tests/alloc_counts.rs` pins two levels: every `*_into` call allocates **nothing** in
   all four scalar types, at sizes {1, 2, 8}, batches {1, 64} and both input layouts, on a serial
   `Exec`; and each `Vec` wrapper allocates exactly one block of `*_workspace` bytes (zero for
-  triangular solve), independent of the batch. A pooled `Exec` adds the pool's own constant, also
-  independent of the batch. The GEMM path of the blocked compact Householder update is pinned as an
-  upper bound (test 6) because crates.io `gemm 0.19` packs into per-call buffers (tcontract-rs#121).
+  triangular solve and `extract_r`), independent of the batch. A pooled `Exec` adds the pool's own constant, also
+  independent of the batch. **Exception:** a GEMM large enough to pack — above 16³ multiply-adds,
+  or any complex product on aarch64 without FCMA — uses buffers its backend keeps per thread, so a
+  thread's first or largest call may allocate (the blocked compact Householder update, the fold of
+  `R` in `from_factors`); the backend's host detection allocates too, in the process's first such
+  product and, on Apple aarch64, in the first one of each real precision; on the `t4a-gemm`
+  fallback backend a buffer above the retention cap (`max(L2, L3, 32 MiB)`) is not retained and is
+  allocated on every call; see "GEMM packing" in `borrowed-workspace.md`.
   Worker allocations are observed by `tlinalg_testkit::alloc::allocations_all_threads`, which the
   thread-local counter cannot see.
 * **Output assembly.** A `_into` route writes each item into its own caller-owned slice (compact,

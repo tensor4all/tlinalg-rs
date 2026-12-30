@@ -115,6 +115,10 @@ The per-lane live scratch that moved into the borrowed region, family by family:
 | full_piv_lu | `Mat` work matrix, four `usize` permutations, faer `MemStack` (factor and solve; the truncated factor uses the same scratch) |
 | qr / qr_positive / rank_revealing_qr | `Mat` work, `Mat` block coefficients, permutation vectors, factor/apply `MemStack`s (`qr_positive` uses the same scratch) |
 | householder compact / apply | `Mat` compact-WY factor, apply `MemStack`; compact factor on a team: one row-slab record per thread |
+| householder append | whole batch: transformed block, trailing block and its coefficients; then the larger of the apply and compact-factor requirements |
+| householder from_factors | whole batch: packed `Q` and its coefficients, its triangular factor, the folded `R`; then the compact-factor requirement |
+| householder q_columns / apply_q_left | as householder apply (the output is the target) |
+| householder extract_r | none, and no query |
 | eigh | `Diag` values, faer `MemStack` |
 | eig | real: `Mat`, two `Diag`, `MemStack`; complex: `Mat`, `Diag`, `MemStack` |
 | svd / svd_values | `Mat` V, `Diag` S, `MemStack` (the max of the default/fallback requests), the check pair when vectors are computed |
@@ -128,10 +132,45 @@ the same storage.
 ## Wrappers
 
 Each `Vec` entry point reserves its outputs and allocates exactly one block of `*_workspace`
-bytes per call (zero for triangular solve). With reserved outputs that is the only allocation it
-makes; cold outputs allocate for their own capacity. `tests/alloc_counts.rs` pins both the
-wrapper's one-allocation steady state and the `*_into` zero-allocation gate, and
-`tlinalg-bench/benches/overhead_smoke.rs` (L1) gates the wrapper/`_into` timing ratio.
+bytes per call (zero for triangular solve and `householder::extract_r`). With reserved outputs that
+is the only allocation it makes, except for GEMM packing (below); cold outputs allocate for their
+own capacity. `tests/alloc_counts.rs` pins both the wrapper's one-allocation steady state and the
+`*_into` zero-allocation gate, and `tlinalg-bench/benches/overhead_smoke.rs` (L1) gates the
+wrapper/`_into` timing ratio.
+
+## GEMM packing
+
+One kind of scratch is **not** in the caller's workspace. `colmat`'s `matmul` takes no scratch
+argument, so a product large enough to be packed (more than 16³ multiply-adds, and any complex
+product on aarch64 without FCMA) packs into buffers owned by its GEMM backend.
+`householder::from_factors` calls it to fold `T R`, and `colmat`'s own blocked algorithms call it
+internally, among them the compact Householder update that factors `Q` in the same entry. A
+workspace for the fold alone would therefore not make `from_factors_into` allocation-free. The
+`*_workspace` queries do not count these buffers.
+
+What a `*_into` call may then allocate depends on the backend `colmat` selects at run time:
+
+| backend | selected for | heap use |
+|---|---|---|
+| `nano-gemm` | products of at most 16³ multiply-adds (but see the last row) | none |
+| `t4a-private-gemm-x86` | larger products, x86_64 with AVX2 and FMA, or AVX-512 | one buffer per thread, grown when a larger product needs it |
+| `t4a-gemm` | larger products elsewhere, including x86_64 without those features; complex products of any size on aarch64 without FCMA | buffers per thread, grown likewise; one above the retention cap (the larger of L2 and L3, at least 32 MiB) is allocated for each product |
+
+The backend also inspects the host, which allocates, and keeps the answer for the whole process. This
+cost is separate from the buffers and depends on neither the thread nor the batch:
+
+* the first packed product, whatever its type, detects the cache sizes;
+* on Apple aarch64, `t4a-gemm` also asks the system whether it may use its SME kernels, once for each
+  real precision: the first packed `f32` or `Complex32` product pays for one probe, the first packed
+  `f64` or `Complex64` product for the other. A process that has only run `f64` products therefore
+  still pays in its first `f32` one. Threads that race on the first product may each run the probe.
+
+Once the process has run a packed product in the call's real precision, and below the retention cap, a
+thread's first call allocates a number of times that does not depend on the batch, and a repeated call
+on a warm thread allocates nothing. `from_factors_packing_allocates_once_per_thread` pins both on
+whichever backend the host selects. A host that needs a thread's first call to be free of allocations
+has to warm that thread up with a product of the largest shape in each scalar type it uses, up to the
+retention cap; a product above the cap is not retained and allocates on every call.
 
 ## Compatibility with 0.3.0
 
