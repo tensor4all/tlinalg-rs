@@ -45,8 +45,10 @@ fn near<T: TestScalar>(got: &[T], want: &[Complex64], scale: f64) {
     assert_eq!(got.len(), want.len());
     for (i, (g, w)) in got.iter().zip(want).enumerate() {
         let g = g.to_c64();
-        let error = (g.re - w.re).abs().max((g.im - w.im).abs());
-        assert!(error <= tol::<T>() * scale, "{i}: {g} is not {w}");
+        // One assertion per component: `f64::max` of the two errors would drop a single NaN.
+        for error in [(g.re - w.re).abs(), (g.im - w.im).abs()] {
+            assert!(error <= tol::<T>() * scale, "{i}: {g} is not {w}");
+        }
     }
 }
 

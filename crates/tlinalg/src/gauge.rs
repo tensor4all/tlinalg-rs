@@ -6,9 +6,26 @@
 //! (same project, MIT OR Apache-2.0) with their arithmetic unchanged.
 //!
 //! Each routine takes the compact column-major factors of a whole batch, exactly as the matching
-//! factorization of this crate writes them, and updates them in place. The products the factors
-//! stand for (`U S Vᴴ`, `V Λ Vᴴ`, `Q R`) are unchanged up to rounding. No routine needs a workspace,
+//! factorization of this crate writes them, and updates them in place. No routine needs a workspace,
 //! and the lane count of the token does not change any bit of the result.
+//!
+//! # When the product is preserved
+//!
+//! The gauges multiply one factor by a phase and the other by its conjugate. For real factors the
+//! phase is `±1` and the products they stand for (`U S Vᴴ`, `V Λ Vᴴ`, `Q R`) do not change. For
+//! complex factors the phase is computed as `x / |x|` from the pivot or diagonal entry `x`, and the
+//! products are unchanged up to rounding when `|x|` is zero or a finite normal number and no
+//! multiplied entry overflows. Otherwise the product can change substantially, without an error and
+//! even for finite input:
+//!
+//! * `|x|` is subnormal: it has too few bits for a phase of unit length. At the smallest subnormal
+//!   `t`, `x = t (1 + i)` has the rounded magnitude `t` and the phase `1 + i`, of length `√2`:
+//!   `Q = [1]`, `R = [x, 2]` becomes `Q = [1 + i]`, `R = [2 t, 2 - 2i]`, whose trailing product is
+//!   `4`, not `2`.
+//! * `|x|` overflows although `x` is finite: the phase is `0`, and the column and the row are lost.
+//! * `x` has an infinite or NaN component: the column and the row become NaN.
+//!
+//! [`normalize_eig_vectors`] rescales the columns and is not a gauge in this sense.
 //!
 //! # Edge values of the positive-diagonal gauge
 //!
@@ -20,7 +37,8 @@
 //! | `R_jj` | [`qr_positive_diagonal`] | [`qr_positive`](crate::qr::qr_positive) |
 //! |---|---|---|
 //! | zero with a negative sign (real `-0.0`, or either complex part) | keeps its signs | becomes `+0.0` |
-//! | complex, finite, off the real axis | `R_jj · conj(phase)`: real part `\|R_jj\|` and imaginary part zero, both up to rounding | exactly `(\|R_jj\|, 0)` |
+//! | complex, off the real axis, `\|R_jj\|` finite and normal | `R_jj · conj(phase)`: real part `\|R_jj\|` and imaginary part zero, both up to rounding | exactly `(\|R_jj\|, 0)` |
+//! | complex, off both axes, `\|R_jj\|` subnormal | the phase need not have unit length (see above); real part of `R_jj` off by the same error | the same phase, `R_jj` exactly `(\|R_jj\|, 0)` |
 //! | complex, `\|R_jj\|` overflows | phase `0`: column `j` of `Q` and the finite part of row `j` of `R` become zero | the correct phase, `R_jj = +inf` |
 //! | complex with an infinite or NaN component | column `j` of `Q` and row `j` of `R` become NaN | phase `±1` on the real axis, else `1`: other entries stay finite |
 //!
@@ -63,8 +81,10 @@ fn scale<'a, T: ScalarEntity>(values: impl IntoIterator<Item = &'a mut T>, facto
 /// Per item, `u` holds the column-major `m x k` left factor and `vh` the `k x n` factor `Vᴴ`. The
 /// pivot of column `j` of `U` is its first entry of largest magnitude; the column is multiplied by
 /// the unit phase that makes the pivot real and positive, and row `j` of `Vᴴ` by the conjugate
-/// phase, so `U S Vᴴ` is unchanged. A column whose pivot is zero is left alone, and so is an item
-/// with a zero dimension. The singular values are not needed: no gauge changes them.
+/// phase, so `U S Vᴴ` is unchanged up to rounding, except at the extreme complex pivots listed in
+/// the [module documentation](self#when-the-product-is-preserved). A column whose pivot is zero is
+/// left alone, and so is an item with a zero dimension. The singular values are not needed: no
+/// gauge changes them.
 ///
 /// # Errors
 ///
@@ -124,8 +144,10 @@ pub fn svd_canonical_pivot<T: FaerScalar>(
 /// Canonical-pivot gauge of every `n x n` eigenvector matrix of a batch, in place.
 ///
 /// The pivot of a column is its first entry of largest magnitude; the column is multiplied by the
-/// unit phase that makes the pivot real and positive, so `V Λ Vᴴ` is unchanged. A column whose
-/// pivot is zero is left alone.
+/// unit phase that makes the pivot real and positive, so `V Λ Vᴴ` is unchanged up to rounding,
+/// except at the extreme complex pivots listed in the
+/// [module documentation](self#when-the-product-is-preserved). A column whose pivot is zero is left
+/// alone.
 ///
 /// # Errors
 ///
@@ -175,10 +197,16 @@ pub fn eigh_canonical_pivot<T: FaerScalar>(
 /// Positive-diagonal gauge of every `Q R` pair of a batch, in place.
 ///
 /// Per item, `q` holds the column-major `m x k` and `r` the `k x n` factor, `k <= n`. Column `j` of
-/// `Q` is multiplied by the phase of `R_jj` and row `j` of `R` by its conjugate, so `Q R` is
-/// unchanged and the diagonal of `R` becomes real and non-negative. A zero diagonal entry leaves
-/// its column and row alone. See the [module documentation](self) for the edge values, where this
-/// differs from [`qr_positive`](crate::qr::qr_positive).
+/// `Q` is multiplied by the phase of `R_jj` and row `j` of `R` by its conjugate. The diagonal of `R`
+/// becomes real and non-negative and `Q R` is unchanged, both up to rounding, as long as every
+/// `|R_jj|` is zero or a finite normal number and no multiplied entry overflows. A zero diagonal
+/// entry leaves its column and row alone.
+///
+/// For a complex `R_jj` whose magnitude is subnormal or overflows, or that is not finite, `Q R` can
+/// change substantially, and no error is returned: see
+/// [when the product is preserved](self#when-the-product-is-preserved), and the
+/// [edge values](self#edge-values-of-the-positive-diagonal-gauge) for where this differs from
+/// [`qr_positive`](crate::qr::qr_positive).
 ///
 /// This is the gauge of a column-pivoted factorization
 /// ([`rank_revealing_qr`](crate::qr::rank_revealing_qr)); its permutation and rank do not change.

@@ -64,9 +64,13 @@ macro_rules! edge_values {
 
             // A subnormal norm has too few bits for a unit phase, under both rules.
             let tiny = $real::from_bits(1);
-            for [phase, _, right] in both(c(tiny, tiny), c(2.0, 0.0)) {
+            let [here, plain] = both(c(tiny, tiny), c(2.0, 0.0));
+            for [phase, _, right] in [here, plain] {
                 assert_eq!((phase, right), (c(1.0, 1.0), c(2.0, -2.0)));
+                // The product of the factors was 2.
+                assert_eq!(phase * right, c(4.0, 0.0));
             }
+            assert_eq!((here[1], plain[1]), (c(2.0 * tiny, 0.0), c(tiny, 0.0)));
 
             // The norm overflows: the phase is zero against correct.
             let [here, plain] = both(c(max, max), c(2.0, 0.0));
