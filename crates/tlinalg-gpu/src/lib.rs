@@ -1,7 +1,8 @@
-//! GPU vendor-library provider for the Tensor4all stack: tensor-free bindings to the solver and BLAS
+//! GPU linear algebra provider for the Tensor4all stack: tensor-free bindings to the solver and BLAS
 //! libraries of each GPU vendor, one Cargo feature per vendor.
 //!
-//! * `cuda` — cuSOLVER and cuBLAS, loaded at run time (`vendor::cuda`).
+//! * `cuda` — cuSOLVER and cuBLAS, loaded at run time (`vendor::cuda`), and explicit
+//!   compact QR/LQ batch submission through `small` with caller-owned launch bindings.
 //! * `rocm` — rocSOLVER and rocBLAS, loaded at run time (`vendor::rocm`), with the HIP runtime
 //!   queried for the device count only.
 //!
@@ -20,6 +21,8 @@
 #![warn(missing_docs)]
 
 mod error;
+#[cfg(feature = "cuda")]
+pub mod small;
 pub mod vendor;
 
 pub use error::{Error, Result};
