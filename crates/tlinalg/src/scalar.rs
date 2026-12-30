@@ -100,6 +100,31 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// non-finite complex entry propagates into the phase. [`ScalarEntity::positive_gauge`], the
     /// gauge of the one-shot QR, rounds differently and keeps phase `1` for a non-finite entry.
     fn state_phases(diag: Self) -> (Self, Self);
+
+    /// `|x|` rounded to this scalar's own precision (`hypot` for the complex scalars), the measure
+    /// the pivot search of [`crate::gauge`] compares. Not [`ScalarEntity::entity_magnitude`]: that
+    /// one is evaluated in `f64`, which orders near-ties of `Complex32` entries differently.
+    fn pivot_magnitude(self) -> Self::Real;
+
+    /// The factor that turns this pivot into a non-negative real number, or `None` when the gauge
+    /// of [`crate::gauge`] leaves the pivot alone.
+    ///
+    /// Real: `-1` for `x < 0`, otherwise `None` (both zeros and NaN included). Complex:
+    /// `conj(x) / |x|`, and `None` only for `|x| == 0`; a non-finite or overflowing `|x|` is not
+    /// treated specially (see the edge-value table of [`crate::gauge`]).
+    fn pivot_phase(self) -> Option<Self>;
+
+    /// The complex conjugate.
+    fn conj(self) -> Self;
+
+    /// Multiply two scalars.
+    fn mul(self, rhs: Self) -> Self;
+
+    /// The real and imaginary parts, widened to `f64`.
+    fn to_parts(self) -> (f64, f64);
+
+    /// This scalar from `f64` parts, each rounded to its precision; a real scalar drops `im`.
+    fn from_parts(re: f64, im: f64) -> Self;
 }
 
 /// The general-eigendecomposition kernels for one scalar, crate-internal despite being `pub` in
@@ -221,6 +246,34 @@ macro_rules! impl_real_scalar {
             fn state_phases(diag: Self) -> (Self, Self) {
                 let sign = if diag < 0.0 { -1.0 } else { 1.0 };
                 (sign, sign)
+            }
+
+            #[inline]
+            fn pivot_magnitude(self) -> Self::Real {
+                self.abs()
+            }
+
+            #[inline]
+            fn pivot_phase(self) -> Option<Self> {
+                (self < 0.0).then_some(-1.0)
+            }
+
+            #[inline]
+            fn conj(self) -> Self {
+                self
+            }
+
+            #[inline]
+            fn mul(self, rhs: Self) -> Self {
+                self * rhs
+            }
+
+            fn to_parts(self) -> (f64, f64) {
+                (self as f64, 0.0)
+            }
+
+            fn from_parts(re: f64, _: f64) -> Self {
+                re as $scalar
             }
         }
     };
@@ -349,6 +402,35 @@ macro_rules! impl_complex_scalar {
                 } else {
                     (diag.conj() / norm, diag / norm)
                 }
+            }
+
+            #[inline]
+            fn pivot_magnitude(self) -> Self::Real {
+                self.norm()
+            }
+
+            #[inline]
+            fn pivot_phase(self) -> Option<Self> {
+                let norm = self.norm();
+                (norm != 0.0).then(|| Self::new(self.re / norm, -self.im / norm))
+            }
+
+            #[inline]
+            fn conj(self) -> Self {
+                Self::new(self.re, -self.im)
+            }
+
+            #[inline]
+            fn mul(self, rhs: Self) -> Self {
+                self * rhs
+            }
+
+            fn to_parts(self) -> (f64, f64) {
+                (self.re as f64, self.im as f64)
+            }
+
+            fn from_parts(re: f64, im: f64) -> Self {
+                Self::new(re as $real, im as $real)
             }
         }
     };

@@ -105,6 +105,7 @@ pub mod eigh;
 pub mod error;
 pub mod estimate;
 pub mod full_piv_lu;
+pub mod gauge;
 pub mod householder;
 pub mod lu;
 pub mod packed_lu;
