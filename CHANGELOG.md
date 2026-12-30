@@ -31,11 +31,13 @@ pair of buffers `compact_factor` writes. Additive; no signature changed.
 New module `gauge` (#168), moved from `tenferro-linalg`: `svd_canonical_pivot` and
 `eigh_canonical_pivot` multiply each column by the conjugate of its largest entry divided by its
 computed magnitude for a nonzero complex magnitude (by `-1` for a negative real entry, leaving a
-zero pivot alone), which makes the largest entry real and positive when that phase has unit length;
-subnormal or overflowing magnitudes need not give a unit phase (see the module documentation).
-`qr_positive_diagonal` makes the diagonal of an existing `R`
-real and non-negative (the gauge of `rank_revealing_qr`), and `normalize_eig_vectors` scales the
-columns of `eig` to unit 2-norm. All four work in place on a compact batch and need no workspace. New
+zero pivot alone), which makes the largest entry real and positive up to rounding when that phase
+has unit length (its imaginary component need not be exactly zero); subnormal or overflowing
+magnitudes need not give a unit phase (see the module documentation).
+`qr_positive_diagonal` makes the finite diagonal entries of an existing `R` real and non-negative
+(the gauge of `rank_revealing_qr`; an off-axis non-finite entry keeps phase `1` and is left
+unchanged), and `normalize_eig_vectors` scales the columns of `eig` to unit 2-norm. All four work in
+place on a compact batch and need no workspace. New
 `NonFiniteRole::EigenvectorColumn`. Additive; no signature changed. The arithmetic is that of
 `tenferro-linalg`, except that `qr_positive_diagonal` follows the same rule as `qr_positive`, which
 is unchanged. Its edge values:
