@@ -150,11 +150,19 @@ impl<T: FaerScalar + TestScalar> State<T> {
 /// The largest elementwise error, absolute as in the host suite.
 fn assert_max_error<T: TestScalar>(actual: &[T], expected: &[T], tolerance: f64, what: &str) {
     assert_eq!(actual.len(), expected.len(), "{what}: length");
-    let error = actual
-        .iter()
-        .zip(expected)
-        .map(|(actual, expected)| (actual.to_c64() - expected.to_c64()).norm())
-        .fold(0.0, f64::max);
+    let mut error = 0.0_f64;
+    for (index, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        let residual = (actual.to_c64() - expected.to_c64()).norm();
+        assert!(
+            residual.is_finite(),
+            "{what}: non-finite error {residual} at index {index}"
+        );
+        assert!(
+            residual < tolerance,
+            "{what}: error {residual} at index {index} exceeds {tolerance}"
+        );
+        error = error.max(residual);
+    }
     assert!(error < tolerance, "{what}: maximum error {error}");
 }
 

@@ -1446,8 +1446,9 @@ fn packed_fold_allocations<T: TestScalar + tlinalg::FaerScalar>(batch: usize) ->
 
 /// The exception to "`*_into` allocates nothing" (docs/design/borrowed-workspace.md, "GEMM
 /// packing"): a product above the small-product threshold packs into buffers its backend keeps per
-/// thread, not into the caller's workspace. A thread's first call may therefore allocate them, a
-/// number of times that does not depend on the batch, and a repeated call allocates nothing.
+/// thread, not into the caller's workspace. Below the backend's retention cap, a thread's first
+/// call allocates them, a number of times that does not depend on the batch, and a repeated call
+/// allocates nothing. The retention cap itself is not covered here.
 ///
 /// This holds for every backend, so nothing here asks which one the host dispatches to.
 #[test]
@@ -1457,6 +1458,10 @@ fn from_factors_packing_allocates_once_per_thread() {
         let (first_one, warm_one) = packed_fold_allocations::<T>(1);
         let (first_many, warm_many) = packed_fold_allocations::<T>(64);
         println!("from_factors {name}: first call {first_one} (batch 1), {first_many} (batch 64)");
+        assert!(
+            first_one > 0,
+            "{name}: a cold call allocated no packing buffers"
+        );
         assert_eq!((warm_one, warm_many), (0, 0), "{name}: a warm call");
         assert_eq!(
             first_one, first_many,

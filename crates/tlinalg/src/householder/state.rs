@@ -528,7 +528,9 @@ pub fn from_factors_workspace<T: FaerScalar>(
 /// are identities, stored as zero vectors with coefficient zero. Workspace contract as
 /// [`crate::qr::qr_into`] ([`from_factors_workspace`]), except for the packing buffers of `T R` and
 /// of the factorization of `Q`: above 16³ multiply-adds the GEMM backend keeps those per thread, so
-/// a thread's first or largest call may allocate them.
+/// a thread's first or largest call may allocate them. On the `t4a-gemm` fallback backend a buffer
+/// above the retention cap (the L3 size, at least 32 MiB) is not retained and is allocated on every
+/// call.
 ///
 /// # Errors
 ///
