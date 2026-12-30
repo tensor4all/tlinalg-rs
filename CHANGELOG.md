@@ -2,7 +2,23 @@
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
-## Unreleased
+## tlinalg 0.18.0
+
+Minor, not patch: the public API grows by a module and five state operations (#170, #171), and
+`householder::compact_factor*` returns different last bits on a team (#162). Nothing is removed and no
+signature changed. No dependency requirement changed.
+
+New public names:
+
+- `gauge` (#170): `svd_canonical_pivot`, `eigh_canonical_pivot`, `qr_positive_diagonal`,
+  `normalize_eig_vectors`; and `NonFiniteRole::EigenvectorColumn`.
+- `householder` (#171): `append`, `append_into`, `append_workspace`, `from_factors`,
+  `from_factors_into`, `from_factors_workspace`, `extract_r`, `extract_r_into`, `q_columns`,
+  `q_columns_into`, `q_columns_workspace`, `apply_q_left`, `apply_q_left_into`,
+  `apply_q_left_workspace`, `AppendShape`, `FromFactorsShape`; and `Op::HouseholderQrApplyQLeft`.
+- `svd::svd_values_into_init` and `eigh::eigh_values_into_init` (#164).
+
+Changed on an existing path: `householder::compact_factor*` on a team of two or more (#162), below.
 
 `householder` gains the compact-state operations that `tenferro-linalg` composed itself (#169):
 `append`, `from_factors`, `extract_r`, `q_columns` and `apply_q_left`, each batched, with a `*_into`
