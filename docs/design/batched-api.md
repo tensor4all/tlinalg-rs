@@ -143,9 +143,10 @@ Recorded with the implementation; they refine, not replace, the contract above.
   nothing. `tests/alloc_counts.rs` pins two levels: every `*_into` call allocates **nothing** in
   all four scalar types, at sizes {1, 2, 8}, batches {1, 64} and both input layouts, on a serial
   `Exec`; and each `Vec` wrapper allocates exactly one block of `*_workspace` bytes (zero for
-  triangular solve), independent of the batch. A pooled `Exec` adds the pool's own constant, also
-  independent of the batch. The GEMM path of the blocked compact Householder update is pinned as an
-  upper bound (test 6) because crates.io `gemm 0.19` packs into per-call buffers (tcontract-rs#121).
+  triangular solve and `extract_r`), independent of the batch. A pooled `Exec` adds the pool's own constant, also
+  independent of the batch. **Exception:** a GEMM large enough to pack uses buffers its backend
+  keeps per thread, so a thread's first call may allocate (the blocked compact Householder update,
+  the fold of `R` in `from_factors`); see "GEMM packing" in `borrowed-workspace.md`.
   Worker allocations are observed by `tlinalg_testkit::alloc::allocations_all_threads`, which the
   thread-local counter cannot see.
 * **Output assembly.** A `_into` route writes each item into its own caller-owned slice (compact,

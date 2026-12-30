@@ -526,7 +526,9 @@ pub fn from_factors_workspace<T: FaerScalar>(
 /// state of `Q R` and `coeff` its `min(rows, cols)` coefficients: `Q = Q_h T` is factored and `T R`
 /// folded into the stored `R`, so the product `Q R` is never formed. The reflectors past `q_cols`
 /// are identities, stored as zero vectors with coefficient zero. Workspace contract as
-/// [`crate::qr::qr_into`] ([`from_factors_workspace`]).
+/// [`crate::qr::qr_into`] ([`from_factors_workspace`]), except for the packing buffers of `T R` and
+/// of the factorization of `Q`: above 16³ multiply-adds the GEMM backend keeps those per thread, so
+/// a thread's first or largest call may allocate them.
 ///
 /// # Errors
 ///
