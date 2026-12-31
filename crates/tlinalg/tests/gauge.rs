@@ -160,6 +160,40 @@ fn extreme_magnitudes_are_not_squared() {
     extreme_pivots::<Complex64>([2.0_f64.powi(520), 2.0_f64.powi(-600)]);
 }
 
+/// A finite complex pivot whose magnitude overflows keeps a unit phase, so the other entries of
+/// its column and row are scaled rather than cleared.
+fn overflowing_pivot_keeps_its_unit_phase<T: TestScalar + FaerScalar>(overflow: T, small: T) {
+    let exec = &mut Exec::serial();
+    let root = 0.5_f64.sqrt();
+    let (phase, conj_phase) = (c(root, -root), c(root, root));
+    let small_c = small.to_c64();
+
+    let mut u = vec![overflow, small];
+    let mut vh = vec![T::from_c64(c(1.0, 0.0))];
+    svd_canonical_pivot(Op::Svd, &mut u, &mut vh, 2, 1, 1, 1, exec).unwrap();
+    near(&u[1..], &[small_c * phase], small_c.norm());
+    near(&vh, &[conj_phase], 1.0);
+
+    let one = T::from_c64(c(1.0, 0.0));
+    let mut v = vec![overflow, small, T::from_c64(c(0.0, 0.0)), one];
+    eigh_canonical_pivot(Op::Eigh, &mut v, 2, 1, exec).unwrap();
+    near(&v[1..2], &[small_c * phase], small_c.norm());
+    assert_eq!(v[2], T::from_c64(c(0.0, 0.0)));
+    assert_eq!(v[3], one);
+}
+
+#[test]
+fn a_finite_overflowing_complex_pivot_keeps_its_unit_phase() {
+    overflowing_pivot_keeps_its_unit_phase(
+        Complex64::new(1.5e308, 1.5e308),
+        Complex64::new(2.0, 0.0),
+    );
+    overflowing_pivot_keeps_its_unit_phase(
+        Complex32::new(3.0e38, 3.0e38),
+        Complex32::new(2.0, 0.0),
+    );
+}
+
 /// Factorizations of this crate through the gauges: the products do not change, the pivots and
 /// the diagonal are real and non-negative, and lanes and batching change no bit.
 fn factorizations<T: TestScalar + FaerScalar>()

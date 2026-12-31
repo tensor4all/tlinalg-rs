@@ -35,7 +35,8 @@
 use core::mem::MaybeUninit;
 
 use faer::dyn_stack::{MemStack, StackReq};
-use faer::prelude::{IntoConst, ReborrowMut};
+use faer::prelude::{IntoConst, Reborrow, ReborrowMut};
+use faer::traits::math_utils as m;
 use faer::{Conj, MatMut, MatRef};
 
 use crate::batch::{self, in_place, FixedOut, Push, Slot, VecOut};
@@ -149,6 +150,40 @@ impl<'w, E: faer::traits::ComplexField> CompactFactorScratch<'w, E> {
     }
 }
 
+/// Form one Householder reflector, preserving a column whose head and tail are both tiny.
+///
+/// faer's `make_householder_in_place` clears a subnormal head when the whole column is below the
+/// smallest normal number (its QR factorization uses the tiny-preserving variant instead). When the
+/// head is below `safmin = MIN_POSITIVE / EPSILON` and the tail norm is below `safmin`, lift the
+/// column by `1 / safmin` before forming the reflector and scale the head back; the essential tail
+/// and `tau` are invariant under the scaling. A zero tail is the identity reflector and leaves the
+/// head unchanged. Ordinary columns call faer unchanged, so their bits do not move.
+fn make_reflector<T: FaerScalar>(
+    head: &mut T::Entity,
+    mut tail: faer::ColMut<'_, T::Entity>,
+) -> T::Real {
+    let safmin = m::min_positive::<T::Real>() / m::eps::<T::Real>();
+    if m::abs(head) < safmin {
+        let tail_ref = tail.rb();
+        if tail_ref.iter().all(|x| *x == m::zero::<T::Entity>()) {
+            return m::infinity::<T::Real>();
+        }
+        // An entry of at least `safmin` already makes the tail norm too large to lift.
+        if !tail_ref.iter().any(|x| m::abs(x) >= safmin) {
+            let tail_norm = tail_ref.norm_l2();
+            if tail_norm < safmin {
+                let lift = m::recip(&safmin);
+                *head = m::mul_pow2(&*head, &lift);
+                faer::zip!(tail.rb_mut()).for_each(|faer::unzip!(x)| *x = m::mul_pow2(x, &lift));
+                let tau = faer::linalg::householder::make_householder_in_place(head, tail).tau;
+                *head = m::mul_pow2(&*head, &safmin);
+                return tau;
+            }
+        }
+    }
+    faer::linalg::householder::make_householder_in_place(head, tail).tau
+}
+
 /// Factor a `bs`-wide panel of `qr` starting at column `start`, storing the reflectors in place.
 ///
 /// Reflector `j` is applied to the rest of the panel only: the trailing columns take the whole
@@ -167,13 +202,13 @@ fn compact_factor_panel<T: FaerScalar>(
     for j in start..start + bs {
         let mut column = qr.rb_mut().col_mut(j).subrows_mut(j, rows - j);
         let (mut head, tail) = column.rb_mut().split_at_row_mut(1);
-        let info = faer::linalg::householder::make_householder_in_place(&mut head[0], tail);
+        let tau = make_reflector::<T>(&mut head[0], tail);
         let beta = head[0];
         head[0] = head_one::<T>();
         let inside = j - start;
-        factor[(inside, inside)] = T::entity_from_real(info.tau);
+        factor[(inside, inside)] = T::entity_from_real(tau);
         // Faer stores H = I - vv^H/tau; compact state stores 1/tau.
-        coeff.push(T::from_real(T::recip_real(info.tau)));
+        coeff.push(T::from_real(T::recip_real(tau)));
         if j + 1 < start + bs {
             let basis_rows = rows - j;
             // Borrow the reflector column as the basis against the disjoint target columns: split

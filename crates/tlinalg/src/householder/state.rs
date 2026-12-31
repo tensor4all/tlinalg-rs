@@ -753,7 +753,9 @@ pub fn from_factors<T: FaerScalar>(
 /// Per item, `packed` is a `rows x cols` state and `r` receives the column-major upper-trapezoidal
 /// `min(rows, cols) x cols` factor. With `positive_diagonal`, row `j` is multiplied by the conjugate
 /// phase of `R_jj`, which makes the diagonal real and non-negative; a zero diagonal entry keeps its
-/// row. The factor matches [`q_columns_into`] and [`apply_q_left_into`] called with the same flag.
+/// row. A finite diagonal whose magnitude overflows or is subnormal keeps a finite phase, so its
+/// row is not cleared (the diagonal becomes `+inf` where the true magnitude overflows). The factor
+/// matches [`q_columns_into`] and [`apply_q_left_into`] called with the same flag.
 /// The coefficients are not needed, and neither is a workspace.
 ///
 /// # Errors
@@ -974,9 +976,10 @@ pub fn q_columns_workspace<T: FaerScalar>(
 /// column-major `rows x columns.len()` block `Q[:, columns]`. The range may reach the full width
 /// `rows`: with `k = min(rows, cols)`, columns `0..k` are the thin factor and columns `k..rows` span
 /// the orthogonal complement of the matrix's column space. With `positive_diagonal`, column `j < k`
-/// is multiplied by the phase of `R_jj`, matching [`extract_r_into`] with the same flag; a
-/// complement column has no diagonal entry and is left as the reflectors produced it. Workspace
-/// contract as [`crate::qr::qr_into`] ([`q_columns_workspace`]).
+/// is multiplied by the phase of `R_jj`, matching [`extract_r_into`] with the same flag; a finite
+/// diagonal whose magnitude overflows or is subnormal keeps a finite unit phase, so its column is
+/// not cleared. A complement column has no diagonal entry and is left as the reflectors produced
+/// it. Workspace contract as [`crate::qr::qr_into`] ([`q_columns_workspace`]).
 ///
 /// # Errors
 ///
