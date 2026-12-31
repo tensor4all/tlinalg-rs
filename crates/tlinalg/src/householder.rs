@@ -153,36 +153,32 @@ impl<'w, E: faer::traits::ComplexField> CompactFactorScratch<'w, E> {
 /// Form one Householder reflector, preserving a column whose head and tail are both tiny.
 ///
 /// faer's `make_householder_in_place` clears a subnormal head when the whole column is below the
-/// smallest normal number (its QR factorization uses the tiny-preserving variant instead). For a
-/// subnormal head and a tail norm below `MIN_POSITIVE / EPSILON`, lift the column by that power of
-/// two before forming the reflector and scale the head back; the essential tail and `tau` are
-/// invariant under the scaling. A zero tail is the identity reflector and leaves the head
-/// unchanged. Ordinary columns call faer unchanged, so their bits do not move.
+/// smallest normal number (its QR factorization uses the tiny-preserving variant instead). When the
+/// head is below `safmin = MIN_POSITIVE / EPSILON` and the tail norm is below `safmin`, lift the
+/// column by `1 / safmin` before forming the reflector and scale the head back; the essential tail
+/// and `tau` are invariant under the scaling. A zero tail is the identity reflector and leaves the
+/// head unchanged. Ordinary columns call faer unchanged, so their bits do not move.
 fn make_reflector<T: FaerScalar>(
     head: &mut T::Entity,
     mut tail: faer::ColMut<'_, T::Entity>,
 ) -> T::Real {
-    let min = m::min_positive::<T::Real>();
-    if m::abs(head) < min {
-        let safmin = min / m::eps::<T::Real>();
-        let mut tail_norm = m::zero::<T::Real>();
-        let mut tail_nonzero = false;
-        for value in tail.rb().iter() {
-            if *value != m::zero::<T::Entity>() {
-                tail_nonzero = true;
-            }
-            tail_norm = m::hypot(&tail_norm, &m::abs(value));
-        }
-        if !tail_nonzero {
+    let safmin = m::min_positive::<T::Real>() / m::eps::<T::Real>();
+    if m::abs(head) < safmin {
+        let tail_ref = tail.rb();
+        if tail_ref.iter().all(|x| *x == m::zero::<T::Entity>()) {
             return m::infinity::<T::Real>();
         }
-        if tail_norm < safmin {
-            let lift = m::recip(&safmin);
-            *head = m::mul_pow2(&*head, &lift);
-            faer::zip!(tail.rb_mut()).for_each(|faer::unzip!(x)| *x = m::mul_pow2(x, &lift));
-            let tau = faer::linalg::householder::make_householder_in_place(head, tail).tau;
-            *head = m::mul_pow2(&*head, &safmin);
-            return tau;
+        // An entry of at least `safmin` already makes the tail norm too large to lift.
+        if !tail_ref.iter().any(|x| m::abs(x) >= safmin) {
+            let tail_norm = tail_ref.norm_l2();
+            if tail_norm < safmin {
+                let lift = m::recip(&safmin);
+                *head = m::mul_pow2(&*head, &lift);
+                faer::zip!(tail.rb_mut()).for_each(|faer::unzip!(x)| *x = m::mul_pow2(x, &lift));
+                let tau = faer::linalg::householder::make_householder_in_place(head, tail).tau;
+                *head = m::mul_pow2(&*head, &safmin);
+                return tau;
+            }
         }
     }
     faer::linalg::householder::make_householder_in_place(head, tail).tau

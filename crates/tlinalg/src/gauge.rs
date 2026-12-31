@@ -25,10 +25,11 @@
 //! positive-diagonal gauge gives a zero diagonal entry phase `1`, and its overflow and non-finite
 //! cases are described below. The other cases return no error:
 //!
-//! * `|x|` is subnormal: it has too few bits for a phase of unit length, and the product can change
-//!   substantially. At the smallest subnormal `t`, `x = t (1 + i)` has the rounded magnitude `t` and
-//!   the phase `1 + i`, of length `√2`: `Q = [1]`, `R = [x, 2]` becomes `Q = [1 + i]`,
-//!   `R = [t, 2 - 2i]`, whose trailing product is `4`, not `2`.
+//! * `|x|` is subnormal: the positive-diagonal gauge forms the phase from the unscaled magnitude,
+//!   which has too few bits for a phase of unit length, and the product can change substantially.
+//!   At the smallest subnormal `t`, `x = t (1 + i)` has the rounded magnitude `t` and the phase
+//!   `1 + i`, of length `√2`: `Q = [1]`, `R = [x, 2]` becomes `Q = [1 + i]`, `R = [t, 2 - 2i]`,
+//!   whose trailing product is `4`, not `2`.
 //! * `|x|` overflows although `x` is finite: [`qr_positive_diagonal`] keeps a unit phase, so the
 //!   contribution of this diagonal entry to `Q R`, column `j` of `Q` times row `j` of `R`, changes
 //!   beyond rounding only in column `j`, the one that holds `R_jj` (next section). The guarantee
@@ -43,10 +44,11 @@
 //!   leaves finite entries in the rest of row `j` of `R` and column `j` of `Q` finite; a non-finite
 //!   entry there can still turn NaN through the phase multiplication. No product guarantee holds,
 //!   because the contribution of this row to `Q R` contains the non-finite `R_jj` itself.
-//! * [`svd_canonical_pivot`] and [`eigh_canonical_pivot`] do not treat these pivots specially: an
-//!   overflowing `|x|` gives the phase `0`, which clears finite entries in the column and the row,
-//!   while an already non-finite partner can become NaN; a non-finite `x` turns them into NaN.
-//!   Finite columns of unit length have no such pivot.
+//! * [`svd_canonical_pivot`] and [`eigh_canonical_pivot`] keep a finite unit phase for a finite
+//!   `x` whose magnitude overflows or is subnormal, formed from the larger component, so the pivot
+//!   becomes real and non-negative and finite entries in the column and the row are not cleared.
+//!   A non-finite `x` is not treated specially: it turns them into NaN. Finite columns of unit
+//!   length have no such pivot.
 //!
 //! [`normalize_eig_vectors`] rescales the columns and is not a gauge in this sense.
 //!
@@ -109,12 +111,12 @@ fn scale<'a, T: ScalarEntity>(values: impl IntoIterator<Item = &'a mut T>, facto
 /// pivot of column `j` of `U` is its first entry of largest magnitude. The column is multiplied by
 /// `-1` for a negative real pivot and by the conjugate of the pivot divided by its computed
 /// magnitude for a nonzero complex magnitude; row `j` of `Vᴴ` is multiplied by the conjugate of the
-/// same phase. The pivot becomes real and positive up to rounding when that phase has unit length
-/// (its imaginary component need not be exactly zero); subnormal or overflowing magnitudes need not
-/// give such a phase, and the [module documentation](self#when-the-product-is-preserved) describes
-/// these and the other cases, including when `U S Vᴴ` is preserved up to rounding. A column whose
-/// pivot is zero is left alone, and so is an item with a zero dimension. The singular values are not
-/// needed: no gauge changes them.
+/// same phase. The pivot becomes real and positive up to rounding; a finite pivot whose magnitude
+/// is subnormal or overflows keeps a unit-length phase (its imaginary component need not be exactly
+/// zero), while a non-finite pivot turns the column and row into NaN. The [module
+/// documentation](self#when-the-product-is-preserved) describes these and the other cases, including
+/// when `U S Vᴴ` is preserved up to rounding. A column whose pivot is zero is left alone, and so is
+/// an item with a zero dimension. The singular values are not needed: no gauge changes them.
 ///
 /// # Errors
 ///
@@ -175,9 +177,9 @@ pub fn svd_canonical_pivot<T: FaerScalar>(
 ///
 /// The pivot of a column is its first entry of largest magnitude. The column is multiplied by `-1`
 /// for a negative real pivot and by the conjugate of the pivot divided by its computed magnitude for
-/// a nonzero complex magnitude. The pivot becomes real and positive up to rounding when that phase
-/// has unit length (its imaginary component need not be exactly zero); subnormal or overflowing
-/// magnitudes need not give such a phase, and the [module
+/// a nonzero complex magnitude. The pivot becomes real and positive up to rounding; a finite pivot
+/// whose magnitude is subnormal or overflows keeps a unit-length phase (its imaginary component need
+/// not be exactly zero), while a non-finite pivot turns the column into NaN. The [module
 /// documentation](self#when-the-product-is-preserved) describes these and the other cases,
 /// including when `V Λ Vᴴ` is preserved up to rounding. A column whose pivot is zero is left alone.
 ///

@@ -124,8 +124,9 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// positive-diagonal gauge uses [`ScalarEntity::positive_gauge`] instead.
     ///
     /// Real: `-1` for `x < 0`, otherwise `None` (both zeros and NaN included). Complex:
-    /// `conj(x) / |x|`, and `None` only for `|x| == 0`; a non-finite or overflowing `|x|` is not
-    /// treated specially (see the documentation of [`crate::gauge`]).
+    /// `conj(x) / |x|`, and `None` only for `|x| == 0`; a finite `x` whose magnitude overflows or
+    /// is subnormal is scaled by the larger component, so it keeps a finite unit phase. A
+    /// non-finite `x` is not treated specially (see the documentation of [`crate::gauge`]).
     fn pivot_phase(self) -> Option<Self>;
 
     /// The complex conjugate.
@@ -434,7 +435,16 @@ macro_rules! impl_complex_scalar {
             #[inline]
             fn pivot_phase(self) -> Option<Self> {
                 let norm = self.norm();
-                (norm != 0.0).then(|| Self::new(self.re / norm, -self.im / norm))
+                if norm == 0.0 {
+                    return None;
+                }
+                if norm.is_normal() || !self.re.is_finite() || !self.im.is_finite() {
+                    return Some(Self::new(self.re / norm, -self.im / norm));
+                }
+                let scale = self.re.abs().max(self.im.abs());
+                let scaled = Self::new(self.re / scale, self.im / scale);
+                let scaled_norm = scaled.norm();
+                Some(Self::new(scaled.re / scaled_norm, -scaled.im / scaled_norm))
             }
 
             #[inline]

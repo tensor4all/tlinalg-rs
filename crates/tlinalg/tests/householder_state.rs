@@ -378,6 +378,35 @@ fn subnormal_column_with_tail_is_preserved<T: TestScalar + FaerScalar>(tiny: T) 
     );
 }
 
+/// A tiny-normal head below `MIN_POSITIVE / EPSILON` with a subnormal tail keeps the tail's
+/// contribution instead of falling back to the identity reflector.
+fn tiny_normal_head_with_subnormal_tail_is_preserved<T: TestScalar + FaerScalar>(
+    head: T,
+    tail: T,
+    expected_r: f64,
+) {
+    let state = State::of(&[head, tail], 2, 1);
+    let r = state.r(true);
+    let diag = r[0].to_c64();
+    assert!(
+        diag.re.is_finite() && diag.re > 0.0 && diag.im == 0.0,
+        "{diag}"
+    );
+    assert!(
+        (diag.re - expected_r).abs() <= T::TOL * expected_r,
+        "{diag} vs {expected_r:e}"
+    );
+    let q = state.q(0..1, true);
+    let (q0, q1) = (q[0].to_c64(), q[1].to_c64());
+    let (head, tail) = (head.to_c64(), tail.to_c64());
+    assert!((q0 - head / expected_r).norm() <= T::TOL, "{q0}");
+    assert!((q1 - tail / expected_r).norm() <= T::TOL, "{q1}");
+    assert!(
+        (q0.norm_sqr() + q1.norm_sqr() - 1.0).abs() <= 4.0 * T::TOL,
+        "unit Q column"
+    );
+}
+
 /// The Householder state and dense `Qr` agree on the overflowing `1 x 2` diagonal.
 fn state_agrees_with_dense_qr_on_overflow<T: TestScalar + FaerScalar>(diagonal: T) {
     let two = T::from_c64(Complex64::new(2.0, 0.0));
@@ -408,6 +437,16 @@ fn real_householder_state_preserves_a_subnormal_diagonal() {
     check(f32::from_bits(1));
     subnormal_column_with_tail_is_preserved(f64::from_bits(1));
     subnormal_column_with_tail_is_preserved(f32::from_bits(1));
+    tiny_normal_head_with_subnormal_tail_is_preserved(
+        f64::MIN_POSITIVE,
+        0.75 * f64::MIN_POSITIVE,
+        1.25 * f64::MIN_POSITIVE,
+    );
+    tiny_normal_head_with_subnormal_tail_is_preserved(
+        f32::MIN_POSITIVE,
+        0.75 * f32::MIN_POSITIVE,
+        1.25 * f32::MIN_POSITIVE as f64,
+    );
 }
 
 #[test]
@@ -417,6 +456,11 @@ fn c64_householder_state_handles_overflow_and_subnormal_diagonals() {
     complex_gauge_at_edge(overflow, true);
     complex_gauge_at_edge(Complex64::new(tiny, tiny), false);
     subnormal_column_with_tail_is_preserved(Complex64::new(tiny, tiny));
+    tiny_normal_head_with_subnormal_tail_is_preserved(
+        Complex64::new(f64::MIN_POSITIVE, 0.0),
+        Complex64::new(0.75 * f64::MIN_POSITIVE, 0.0),
+        1.25 * f64::MIN_POSITIVE,
+    );
     state_agrees_with_dense_qr_on_overflow(overflow);
 }
 
@@ -427,6 +471,11 @@ fn c32_householder_state_handles_overflow_and_subnormal_diagonals() {
     complex_gauge_at_edge(overflow, true);
     complex_gauge_at_edge(Complex32::new(tiny, tiny), false);
     subnormal_column_with_tail_is_preserved(Complex32::new(tiny, tiny));
+    tiny_normal_head_with_subnormal_tail_is_preserved(
+        Complex32::new(f32::MIN_POSITIVE, 0.0),
+        Complex32::new(0.75 * f32::MIN_POSITIVE, 0.0),
+        1.25 * f32::MIN_POSITIVE as f64,
+    );
     state_agrees_with_dense_qr_on_overflow(overflow);
 }
 
