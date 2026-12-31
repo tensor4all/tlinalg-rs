@@ -2,28 +2,58 @@
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
-## Unreleased
+## tlinalg 0.17.2
+
+Patch release: the public API grows by a module and five state operations (#170, #171),
+`householder::compact_factor*` rounds differently on a team and needs a larger workspace for a
+nonempty batch (#162), and the Householder state and the canonical-pivot gauges keep finite unit
+phases (and preserve tiny columns) at subnormal and overflowing magnitudes (#174).
+Nothing is removed and no signature changed. The colmat pin is 0.37.2, whose complex Householder
+rank-one apply kernel processes four SIMD vectors per iteration.
+
+New public names:
+
+- `gauge` (#170): `svd_canonical_pivot`, `eigh_canonical_pivot`, `qr_positive_diagonal`,
+  `normalize_eig_vectors`; and `NonFiniteRole::EigenvectorColumn`.
+- `householder` (#171): `append`, `append_into`, `append_workspace`, `from_factors`,
+  `from_factors_into`, `from_factors_workspace`, `extract_r`, `extract_r_into`, `q_columns`,
+  `q_columns_into`, `q_columns_workspace`, `apply_q_left`, `apply_q_left_into`,
+  `apply_q_left_workspace`, `AppendShape`, `FromFactorsShape`; and `Op::HouseholderQrApplyQLeft`.
+- `svd::svd_values_into_init` and `eigh::eigh_values_into_init` (#164).
+
+Changed on an existing path (#162, #174), below: the rounding of `householder::compact_factor*` on a
+team of two or more, the bytes `compact_factor_workspace` asks for when the batch is not empty, and
+`householder::compact_factor*` on a column whose head is below `safmin` (0.17.2 preserves the head
+instead of clearing it).
+
+Added variant (#171): `Op` gains `HouseholderQrApplyQLeft` at the end, so the `as usize` values of the
+existing variants are unchanged from 0.17.1. Names and `Op::as_str` are unchanged.
 
 `householder` gains the compact-state operations that `tenferro-linalg` composed itself (#169):
 `append`, `from_factors`, `extract_r`, `q_columns` and `apply_q_left`, each batched, with a `*_into`
 entry over caller-owned buffers and (except `extract_r`) a `*_workspace` query, plus the shapes
 `AppendShape` and `FromFactorsShape` and the operation name `Op::HouseholderQrApplyQLeft`. The
-arithmetic is the host's, so its results do not change. There is no state type: a state stays the
+arithmetic is the host's; the results are unchanged except for the #174 edge cases below. There is
+no state type: a state stays the
 pair of buffers `compact_factor` writes. Additive; no signature changed.
 
 New module `gauge` (#168), moved from `tenferro-linalg`: `svd_canonical_pivot` and
 `eigh_canonical_pivot` multiply each column by the conjugate of its largest entry divided by its
 computed magnitude for a nonzero complex magnitude (by `-1` for a negative real entry, leaving a
-zero pivot alone), which makes the largest entry real and positive up to rounding when that phase
-has unit length (its imaginary component need not be exactly zero); subnormal or overflowing
-magnitudes need not give a unit phase (see the module documentation).
+zero pivot alone), which makes the largest entry real and positive up to rounding (its imaginary
+component need not be exactly zero); a finite pivot whose magnitude is subnormal or overflows keeps
+a finite unit-length phase formed from the larger component, while a non-finite pivot turns the
+column (and for SVD the row) into NaN (see the module documentation).
 `qr_positive_diagonal` makes the finite diagonal entries of an existing `R` real and non-negative
 (the gauge of `rank_revealing_qr`; an off-axis non-finite entry keeps phase `1` and is left
 unchanged), and `normalize_eig_vectors` scales the columns of `eig` to unit 2-norm. All four work in
 place on a compact batch and need no workspace. New
 `NonFiniteRole::EigenvectorColumn`. Additive; no signature changed. The arithmetic is that of
 `tenferro-linalg`, except that `qr_positive_diagonal` follows the same rule as `qr_positive`, which
-is unchanged. Its edge values:
+is unchanged, and that the canonical-pivot gauges keep a finite unit phase for a finite pivot whose
+magnitude is subnormal or overflows (#174; `tenferro-linalg` forms it from the unscaled magnitude,
+which can be zero for an overflowing pivot and clear the column and row). The edge values of
+`qr_positive_diagonal` are:
 
 - a zero `R_jj` of either sign becomes `+0.0`;
 - a finite complex `R_jj` off the real axis becomes exactly `(|R_jj|, 0)`;
@@ -52,11 +82,38 @@ computed. Additive; no signature changed (#161).
 `householder::compact_factor*` on a team factors each reflector panel in one parallel region instead
 of one per reflector (#143). A tall panel is split into fixed row slabs, a short one into columns;
 the column length per thread chooses. One thread, a token without a team, and panels with fewer than
-24 rows per thread keep the previous code. No signature or convention changes. As before, the last
-bits of the result may differ with the thread count; they also differ from 0.17.1 on a team. A team
-of two or more makes `compact_factor_workspace` return more bytes (one slab record per thread), so
-query it with the token of the call, as its contract already asks. `qr` and `rank_revealing_qr` do
-not reach this panel and are unchanged.
+24 rows per thread keep the previous per-reflector panel loop. No signature or convention changes.
+As before,
+the result depends on the thread count within rounding; on a team it now also differs from 0.17.1,
+by about as much as 0.17.1 differs between a team and one thread; residual and orthogonality stay
+at the same level. Without a team the bits are those of 0.17.1 except for a tiny column (#174): a
+column whose head is below `safmin = MIN_POSITIVE / EPSILON` and whose nonzero tail norm is below
+`safmin` is lifted before the reflector is formed, and a zero or empty tail keeps the head with the
+identity reflector, where 0.17.1 cleared a subnormal head to zero even with a zero tail (for example
+the 1 x 2 case `[tiny, 2]` in `tests/householder_state.rs`).
+`compact_factor_workspace` returns more bytes than 0.17.1 for every nonempty batch, with a serial
+token too: about 120 to 250 per lane (alignment), plus one slab record per thread of the lane's team
+only when both the resolved parallel degree and the block size are at least 2. An empty batch
+(`batch == 0`) needs 0 bytes in both releases, so its buffer is not refused. For a nonempty batch a
+buffer sized with 0.17.1 is refused with `Error::InsufficientWorkspace`, so every caller, serial ones
+included, must query the size again, with the token of the call, as the contract already asks. `qr`
+and `rank_revealing_qr` do not reach this panel and are unchanged.
+
+Householder state and canonical-pivot gauge edge fix (#174). The positive-diagonal paths
+`householder::{extract_r*, q_columns*, apply_q_left*}` with `positive_diagonal`, and the
+canonical-pivot gauges `gauge::{svd_canonical_pivot, eigh_canonical_pivot}`, form the phase from a
+magnitude scaled by the larger component when the magnitude of a finite complex diagonal or pivot
+overflows or is subnormal, so it keeps a finite unit phase instead of a zero or non-unit one. An
+overflowing finite complex diagonal of `R` may become `+inf` where the true value overflows, and at
+an overflowing finite complex pivot the pivot entry itself becomes `+inf` while the phase and the
+remaining finite entries of the column and row stay finite; the canonical-pivot gauges no longer
+clear the column and row at an overflowing finite pivot. `householder` forms a reflector through a
+`safmin` lift, so a subnormal or tiny-normal column with a subnormal tail is preserved instead of
+clearing its head: when the head is below `safmin = MIN_POSITIVE / EPSILON` and the nonzero tail
+norm is below `safmin`, the column is lifted by `1 / safmin` while the reflector is formed and the
+head is scaled back; when the tail is zero or empty the head is kept with the identity reflector,
+where 0.17.1 cleared a subnormal head to zero. Ordinary values are unchanged bitwise and take no
+slower path.
 
 ## tlinalg 0.17.1
 
