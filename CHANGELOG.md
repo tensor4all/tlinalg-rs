@@ -2,9 +2,9 @@
 
 Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished comparison provider for `tlbench` (`link-openblas` / `link-mkl` features) and `tlinalg-parity`, not depended on by any published crate; last published version 0.8.0. `tlinalg-gpu` is versioned separately.
 
-## tlinalg 0.18.0
+## tlinalg 0.17.2
 
-Minor, not patch: the public API grows by a module and five state operations (#170, #171), and
+Patch release: the public API grows by a module and five state operations (#170, #171), and
 `householder::compact_factor*` rounds differently on a team and needs a larger workspace for a
 nonempty batch (#162).
 Nothing is removed and no signature changed. No dependency requirement changed.
