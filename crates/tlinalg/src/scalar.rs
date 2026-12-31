@@ -103,11 +103,14 @@ pub trait ScalarEntity: crate::Scalar + Default + PartialEq {
     /// The positive-diagonal gauge of a compact Householder state for `diag = R_jj`:
     /// `(r_phase, q_phase)`, the factors of row `j` of `R` and of column `j` of `Q`.
     ///
-    /// Moved with the state operations and kept as it was, so the results do not change by a bit:
-    /// `diag / |diag|` for the complex scalars, the sign for the real ones, `1` for a zero, and a
-    /// non-finite complex entry propagates into the phase. [`ScalarEntity::positive_gauge`], the
-    /// gauge of the one-shot QR, rounds differently and keeps phase `1` for a non-finite entry except
-    /// `-1` for `-inf` on the real axis.
+    /// Real: the sign (`-1` for a negative diagonal, `1` otherwise). Complex: `diag / |diag|`
+    /// and its conjugate for a nonzero diagonal whose magnitude is a normal finite number, `1` for
+    /// a zero, and the same phase formed from a scaled magnitude (the larger component) when the
+    /// magnitude overflows or is subnormal, so a finite diagonal keeps a finite unit phase. The
+    /// ordinary path is the moved one, unchanged bit for bit. A non-finite complex entry propagates
+    /// into the phase. [`ScalarEntity::positive_gauge`], the gauge of the one-shot QR, rounds
+    /// differently and keeps phase `1` for a non-finite entry except `-1` for `-inf` on the real
+    /// axis.
     fn state_phases(diag: Self) -> (Self, Self);
 
     /// `|x|` rounded to this scalar's own precision (`hypot` for the complex scalars), the measure
@@ -409,10 +412,18 @@ macro_rules! impl_complex_scalar {
             fn state_phases(diag: Self) -> (Self, Self) {
                 let norm = diag.norm();
                 if norm == 0.0 {
-                    (Self::new(1.0, 0.0), Self::new(1.0, 0.0))
-                } else {
-                    (diag.conj() / norm, diag / norm)
+                    return (Self::new(1.0, 0.0), Self::new(1.0, 0.0));
                 }
+                if norm.is_normal() || !diag.re.is_finite() || !diag.im.is_finite() {
+                    return (diag.conj() / norm, diag / norm);
+                }
+                // Both components are finite and the magnitude overflows or is subnormal:
+                // scale by the larger component so the phase stays finite and nonzero.
+                let scale = diag.re.abs().max(diag.im.abs());
+                let scaled = Self::new(diag.re / scale, diag.im / scale);
+                let scaled_norm = scaled.norm();
+                let phase = Self::new(scaled.re / scaled_norm, scaled.im / scaled_norm);
+                (phase.conj(), phase)
             }
 
             #[inline]
@@ -451,3 +462,148 @@ impl_real_scalar!(f32, Complex32);
 impl_real_scalar!(f64, Complex64);
 impl_complex_scalar!(Complex32, faer::c32, f32);
 impl_complex_scalar!(Complex64, faer::c64, f64);
+
+#[cfg(test)]
+mod tests {
+    use super::ScalarEntity;
+    use num_complex::{Complex32, Complex64};
+
+    fn complex64_bits(value: Complex64) -> (u64, u64) {
+        (value.re.to_bits(), value.im.to_bits())
+    }
+
+    fn complex32_bits(value: Complex32) -> (u32, u32) {
+        (value.re.to_bits(), value.im.to_bits())
+    }
+
+    /// The formula the state gauge used before the scaled-magnitude path, for ordinary values.
+    fn old_complex64_phases(diag: Complex64) -> (Complex64, Complex64) {
+        let norm = diag.norm();
+        if norm == 0.0 {
+            (Complex64::new(1.0, 0.0), Complex64::new(1.0, 0.0))
+        } else {
+            (diag.conj() / norm, diag / norm)
+        }
+    }
+
+    fn old_complex32_phases(diag: Complex32) -> (Complex32, Complex32) {
+        let norm = diag.norm();
+        if norm == 0.0 {
+            (Complex32::new(1.0, 0.0), Complex32::new(1.0, 0.0))
+        } else {
+            (diag.conj() / norm, diag / norm)
+        }
+    }
+
+    #[test]
+    fn ordinary_state_phases_are_bitwise_unchanged() {
+        let cases64 = [
+            Complex64::new(3.0, 4.0),
+            Complex64::new(-3.0, 4.0),
+            Complex64::new(0.0, -4.0),
+            Complex64::new(-0.0, 4.0),
+            Complex64::new(1.0, 0.0),
+            Complex64::new(-1.0, 0.0),
+            Complex64::new(0.0, 0.0),
+        ];
+        for diag in cases64 {
+            let got = Complex64::state_phases(diag);
+            let want = old_complex64_phases(diag);
+            assert_eq!(complex64_bits(got.0), complex64_bits(want.0), "{diag}");
+            assert_eq!(complex64_bits(got.1), complex64_bits(want.1), "{diag}");
+        }
+        let cases32 = [
+            Complex32::new(3.0, 4.0),
+            Complex32::new(-3.0, 4.0),
+            Complex32::new(0.0, -4.0),
+            Complex32::new(-0.0, 4.0),
+            Complex32::new(1.0, 0.0),
+            Complex32::new(-1.0, 0.0),
+            Complex32::new(0.0, 0.0),
+        ];
+        for diag in cases32 {
+            let got = Complex32::state_phases(diag);
+            let want = old_complex32_phases(diag);
+            assert_eq!(complex32_bits(got.0), complex32_bits(want.0), "{diag}");
+            assert_eq!(complex32_bits(got.1), complex32_bits(want.1), "{diag}");
+        }
+
+        for diag in [
+            0.0_f64,
+            -0.0,
+            1.0,
+            -1.0,
+            f64::MIN_POSITIVE,
+            -f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            -f64::from_bits(1),
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let sign = if diag < 0.0 { -1.0 } else { 1.0 };
+            assert_eq!(f64::state_phases(diag), (sign, sign), "{diag}");
+        }
+        for diag in [
+            0.0_f32,
+            -0.0,
+            1.0,
+            -1.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            -f32::from_bits(1),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
+            let sign = if diag < 0.0 { -1.0 } else { 1.0 };
+            assert_eq!(f32::state_phases(diag), (sign, sign), "{diag}");
+        }
+    }
+
+    #[test]
+    fn state_phases_stay_finite_and_unit_when_the_magnitude_overflows_or_is_subnormal() {
+        let tiny64 = f64::from_bits(1);
+        for diag in [
+            Complex64::new(1.5e308, 1.5e308),
+            Complex64::new(-1.5e308, 1.5e308),
+            Complex64::new(tiny64, tiny64),
+            Complex64::new(-tiny64, tiny64),
+            Complex64::new(tiny64, 0.0),
+            Complex64::new(0.0, -tiny64),
+        ] {
+            let (r_phase, q_phase) = Complex64::state_phases(diag);
+            assert!(
+                r_phase.re.is_finite()
+                    && r_phase.im.is_finite()
+                    && q_phase.re.is_finite()
+                    && q_phase.im.is_finite(),
+                "{diag}: {r_phase} {q_phase}"
+            );
+            assert!(q_phase.norm() > 0.0, "{diag}");
+            assert!((q_phase.norm() - 1.0).abs() <= 4.0 * f64::EPSILON, "{diag}");
+            assert_eq!(complex64_bits(r_phase), complex64_bits(q_phase.conj()));
+        }
+
+        let tiny32 = f32::from_bits(1);
+        for diag in [
+            Complex32::new(3.0e38, 3.0e38),
+            Complex32::new(-3.0e38, 3.0e38),
+            Complex32::new(tiny32, tiny32),
+            Complex32::new(-tiny32, tiny32),
+            Complex32::new(tiny32, 0.0),
+            Complex32::new(0.0, -tiny32),
+        ] {
+            let (r_phase, q_phase) = Complex32::state_phases(diag);
+            assert!(
+                r_phase.re.is_finite()
+                    && r_phase.im.is_finite()
+                    && q_phase.re.is_finite()
+                    && q_phase.im.is_finite(),
+                "{diag}: {r_phase} {q_phase}"
+            );
+            assert!(q_phase.norm() > 0.0, "{diag}");
+            assert!((q_phase.norm() - 1.0).abs() <= 4.0 * f32::EPSILON, "{diag}");
+            assert_eq!(complex32_bits(r_phase), complex32_bits(q_phase.conj()));
+        }
+    }
+}

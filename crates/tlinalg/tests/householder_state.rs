@@ -11,7 +11,7 @@ use core::mem::MaybeUninit;
 use core::ops::Range;
 
 use common::*;
-use num_complex::Complex64;
+use num_complex::{Complex32, Complex64};
 use strided_view::RawStridedRef;
 use tcontract_exec::batch::BatchStrategy;
 use tcontract_exec::{BatchPolicy, Exec};
@@ -308,6 +308,126 @@ fn the_positive_gauge_fixes_only_the_thin_columns() {
     for column in gauged.chunks_exact(m) {
         assert!((dot(column, column) - 1.0).abs() < 1.0e-10);
     }
+}
+
+/// A `1 x 2` state `[diagonal, 2]` through both gauges at an overflowing or subnormal diagonal.
+fn complex_gauge_at_edge<T: TestScalar + FaerScalar>(diagonal: T, overflows: bool) {
+    let two = T::from_c64(Complex64::new(2.0, 0.0));
+    let a = [diagonal, two];
+    let state = State::of(&a, 1, 2);
+
+    // Ungauged: the finite diagonal is preserved, not cleared.
+    let raw_q = state.q(0..1, false);
+    let raw_r = state.r(false);
+    assert_eq!((raw_q.len(), raw_r.len()), (1, 2));
+    let raw_q = raw_q[0].to_c64();
+    let raw_r = raw_r[0].to_c64();
+    assert!(raw_q.re.is_finite() && raw_q.im.is_finite(), "{raw_q}");
+    assert!((raw_q.norm() - 1.0).abs() <= T::TOL, "{raw_q}");
+    assert_eq!(raw_r.re.to_bits(), diagonal.to_c64().re.to_bits());
+    assert_eq!(raw_r.im.to_bits(), diagonal.to_c64().im.to_bits());
+    assert!(raw_r.re.is_finite() && raw_r.im.is_finite(), "{raw_r}");
+    assert!(raw_r.norm() > 0.0, "{raw_r}");
+
+    // Positive gauge: `q` is finite and unitary, `r` keeps a finite nonzero row (infinite
+    // diagonal where the true magnitude overflows).
+    let q = state.q(0..1, true);
+    let r = state.r(true);
+    let q = q[0].to_c64();
+    let diag = r[0].to_c64();
+    let right = r[1].to_c64();
+    assert!(q.re.is_finite() && q.im.is_finite(), "{q}");
+    assert!((q.norm() - 1.0).abs() <= T::TOL, "{q}");
+    if overflows {
+        assert!(
+            diag.re.is_infinite() && diag.re > 0.0 && diag.im == 0.0,
+            "{diag}"
+        );
+    } else {
+        assert!(
+            diag.re.is_finite() && diag.re > 0.0 && diag.im == 0.0,
+            "{diag}"
+        );
+    }
+    assert!(right.re.is_finite() && right.im.is_finite(), "{right}");
+
+    // `Q B` takes the same phase as the `Q` columns.
+    let one = T::from_c64(Complex64::new(1.0, 0.0));
+    let applied = state.apply(&[one], 1, true);
+    assert_max_error(&applied, &[state.q(0..1, true)[0]], T::TOL, "Q B");
+}
+
+/// A `2 x 1` column whose head and tail are subnormal keeps a nonzero diagonal and a finite `Q`.
+fn subnormal_column_with_tail_is_preserved<T: TestScalar + FaerScalar>(tiny: T) {
+    let a = [tiny, tiny];
+    let state = State::of(&a, 2, 1);
+    let raw_r = state.r(false);
+    assert!(raw_r[0].to_c64().norm() > 0.0, "{:?}", raw_r[0]);
+    let q = state.q(0..1, true);
+    let r = state.r(true);
+    let norm: f64 = q.iter().map(|value| value.to_c64().norm_sqr()).sum();
+    assert!((norm - 1.0).abs() <= T::TOL, "{norm}");
+    assert!(q.iter().all(|value| {
+        let value = value.to_c64();
+        value.re.is_finite() && value.im.is_finite()
+    }));
+    let diag = r[0].to_c64();
+    assert!(
+        diag.re.is_finite() && diag.re > 0.0 && diag.im == 0.0,
+        "{diag}"
+    );
+}
+
+/// The Householder state and dense `Qr` agree on the overflowing `1 x 2` diagonal.
+fn state_agrees_with_dense_qr_on_overflow<T: TestScalar + FaerScalar>(diagonal: T) {
+    let two = T::from_c64(Complex64::new(2.0, 0.0));
+    let a = [diagonal, two];
+    let state = State::of(&a, 1, 2);
+    let state_q = state.q(0..1, true);
+    let state_r = state.r(true);
+    let view = RawStridedRef::new(&a, &[1, 2], &[1, 1], 0).unwrap();
+    let (mut dense_q, mut dense_r) = (Vec::new(), Vec::new());
+    let exec = &mut Exec::serial();
+    tlinalg::qr::qr_positive(Op::Qr, view, &mut dense_q, &mut dense_r, exec).unwrap();
+    assert_max_error(&state_q, &dense_q, T::TOL, "Q");
+    assert_eq!(state_r[0].to_c64().re, f64::INFINITY);
+    assert_eq!(dense_r[0].to_c64().re, f64::INFINITY);
+    assert_max_error(&state_r[1..], &dense_r[1..], T::TOL, "R row");
+}
+
+#[test]
+fn real_householder_state_preserves_a_subnormal_diagonal() {
+    fn check<T: TestScalar + FaerScalar>(tiny: T) {
+        let two = T::from_c64(Complex64::new(2.0, 0.0));
+        let state = State::of(&[tiny, two], 1, 2);
+        assert_eq!(state.r(false)[0].to_c64().re, tiny.to_c64().re);
+        assert_eq!(state.r(true)[0].to_c64().re, tiny.to_c64().re);
+        assert_eq!(state.q(0..1, true)[0].to_c64().re, 1.0);
+    }
+    check(f64::from_bits(1));
+    check(f32::from_bits(1));
+    subnormal_column_with_tail_is_preserved(f64::from_bits(1));
+    subnormal_column_with_tail_is_preserved(f32::from_bits(1));
+}
+
+#[test]
+fn c64_householder_state_handles_overflow_and_subnormal_diagonals() {
+    let tiny = f64::from_bits(1);
+    let overflow = Complex64::new(1.5e308, 1.5e308);
+    complex_gauge_at_edge(overflow, true);
+    complex_gauge_at_edge(Complex64::new(tiny, tiny), false);
+    subnormal_column_with_tail_is_preserved(Complex64::new(tiny, tiny));
+    state_agrees_with_dense_qr_on_overflow(overflow);
+}
+
+#[test]
+fn c32_householder_state_handles_overflow_and_subnormal_diagonals() {
+    let tiny = f32::from_bits(1);
+    let overflow = Complex32::new(3.0e38, 3.0e38);
+    complex_gauge_at_edge(overflow, true);
+    complex_gauge_at_edge(Complex32::new(tiny, tiny), false);
+    subnormal_column_with_tail_is_preserved(Complex32::new(tiny, tiny));
+    state_agrees_with_dense_qr_on_overflow(overflow);
 }
 
 #[test]

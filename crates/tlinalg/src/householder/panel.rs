@@ -25,7 +25,7 @@ use faer::traits::{math_utils as m, ComplexField};
 use faer::{Accum, Conj, MatMut, MatRef};
 use threadteam::{Participant, TeamExec};
 
-use super::{compact_factor_panel, COMPACT_BLOCK_SIZE_CAP as CAP};
+use super::{compact_factor_panel, make_reflector, COMPACT_BLOCK_SIZE_CAP as CAP};
 use crate::batch::Push;
 use crate::FaerScalar;
 
@@ -235,7 +235,7 @@ unsafe fn make<T: FaerScalar>(a: &Shared<T::Entity>, len: usize, j: usize) -> T:
     // SAFETY: `j < bs <= len`, so the block is in the panel; exclusivity is the caller's.
     let column = unsafe { a.view_mut(j, j, len - j, 1) }.col_mut(0);
     let (mut head, tail) = column.split_at_row_mut(1);
-    faer::linalg::householder::make_householder_in_place(&mut head[0], tail).tau
+    make_reflector::<T>(&mut head[0], tail)
 }
 
 /// Bytes [`region`] keeps on each participant's stack for faer's one-column reflector apply.
