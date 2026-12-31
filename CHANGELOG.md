@@ -6,9 +6,10 @@ Changes to the published `tlinalg` crate. `tlinalg-blas` is an unpublished compa
 
 Patch release: the public API grows by a module and five state operations (#170, #171),
 `householder::compact_factor*` rounds differently on a team and needs a larger workspace for a
-nonempty batch (#162), and the Householder state and the canonical-pivot gauges keep finite values
-at subnormal and overflowing magnitudes (#174).
-Nothing is removed and no signature changed. No dependency requirement changed.
+nonempty batch (#162), and the Householder state and the canonical-pivot gauges keep finite unit
+phases (and preserve tiny columns) at subnormal and overflowing magnitudes (#174).
+Nothing is removed and no signature changed. The colmat pin is 0.37.2, whose complex Householder
+rank-one apply kernel processes four SIMD vectors per iteration.
 
 New public names:
 
@@ -22,7 +23,8 @@ New public names:
 
 Changed on an existing path (#162, #174), below: the rounding of `householder::compact_factor*` on a
 team of two or more, the bytes `compact_factor_workspace` asks for when the batch is not empty, and
-the Householder state and canonical-pivot gauges at subnormal or overflowing magnitudes.
+`householder::compact_factor*` on a column whose head is below `safmin` (0.17.2 preserves the head
+instead of clearing it).
 
 Added variant (#171): `Op` gains `HouseholderQrApplyQLeft` at the end, so the `as usize` values of the
 existing variants are unchanged from 0.17.1. Names and `Op::as_str` are unchanged.
@@ -80,12 +82,15 @@ computed. Additive; no signature changed (#161).
 `householder::compact_factor*` on a team factors each reflector panel in one parallel region instead
 of one per reflector (#143). A tall panel is split into fixed row slabs, a short one into columns;
 the column length per thread chooses. One thread, a token without a team, and panels with fewer than
-24 rows per thread keep the previous parallel code. No signature or convention changes. As before,
+24 rows per thread keep the previous per-reflector panel loop. No signature or convention changes.
+As before,
 the result depends on the thread count within rounding; on a team it now also differs from 0.17.1,
 by about as much as 0.17.1 differs between a team and one thread; residual and orthogonality stay
 at the same level. Without a team the bits are those of 0.17.1 except for a tiny column (#174): a
 column whose head is below `safmin = MIN_POSITIVE / EPSILON` and whose nonzero tail norm is below
-`safmin` is lifted before the reflector is formed, where 0.17.1 could clear a subnormal head.
+`safmin` is lifted before the reflector is formed, and a zero or empty tail keeps the head with the
+identity reflector, where 0.17.1 cleared a subnormal head to zero even with a zero tail (for example
+the 1 x 2 case `[tiny, 2]` in `tests/householder_state.rs`).
 `compact_factor_workspace` returns more bytes than 0.17.1 for every nonempty batch, with a serial
 token too: about 120 to 250 per lane (alignment), plus one slab record per thread of the lane's team
 only when both the resolved parallel degree and the block size are at least 2. An empty batch
@@ -94,16 +99,21 @@ buffer sized with 0.17.1 is refused with `Error::InsufficientWorkspace`, so ever
 included, must query the size again, with the token of the call, as the contract already asks. `qr`
 and `rank_revealing_qr` do not reach this panel and are unchanged.
 
-Householder state and canonical-pivot gauge edge fix (#174). `ScalarEntity::state_phases` and
-`ScalarEntity::pivot_phase` form the phase from a magnitude scaled by the larger component when a
-finite complex diagonal's magnitude overflows or is subnormal, so a finite complex diagonal whose
-magnitude overflows keeps a finite unit phase instead of a zero or non-unit one, and `r` may be
-`+inf` where the true value overflows; the canonical-pivot gauges no longer clear the column and row
-at an overflowing finite pivot. `householder` forms a reflector through a `safmin` lift, so a
-subnormal or tiny-normal column with a subnormal tail is preserved instead of clearing its head:
-when the head is below `safmin = MIN_POSITIVE / EPSILON` and the nonzero tail norm is below
-`safmin`, the column is lifted by `1 / safmin` while the reflector is formed and the head is scaled
-back. Ordinary values are unchanged bitwise and take no slower path.
+Householder state and canonical-pivot gauge edge fix (#174). The positive-diagonal paths
+`householder::{extract_r*, q_columns*, apply_q_left*}` with `positive_diagonal`, and the
+canonical-pivot gauges `gauge::{svd_canonical_pivot, eigh_canonical_pivot}`, form the phase from a
+magnitude scaled by the larger component when the magnitude of a finite complex diagonal or pivot
+overflows or is subnormal, so it keeps a finite unit phase instead of a zero or non-unit one. An
+overflowing finite complex diagonal of `R` may become `+inf` where the true value overflows, and at
+an overflowing finite complex pivot the pivot entry itself becomes `+inf` while the phase and the
+remaining finite entries of the column and row stay finite; the canonical-pivot gauges no longer
+clear the column and row at an overflowing finite pivot. `householder` forms a reflector through a
+`safmin` lift, so a subnormal or tiny-normal column with a subnormal tail is preserved instead of
+clearing its head: when the head is below `safmin = MIN_POSITIVE / EPSILON` and the nonzero tail
+norm is below `safmin`, the column is lifted by `1 / safmin` while the reflector is formed and the
+head is scaled back; when the tail is zero or empty the head is kept with the identity reflector,
+where 0.17.1 cleared a subnormal head to zero. Ordinary values are unchanged bitwise and take no
+slower path.
 
 ## tlinalg 0.17.1
 
