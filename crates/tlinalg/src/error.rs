@@ -51,8 +51,6 @@ pub enum Op {
     HouseholderQrR,
     /// Householder QR `Q` column extraction.
     HouseholderQrQColumns,
-    /// Product of the thin Householder QR `Q` and a block.
-    HouseholderQrApplyQLeft,
     /// Hermitian eigendecomposition.
     Eigh,
     /// Hermitian eigenvalues only.
@@ -67,6 +65,8 @@ pub enum Op {
     LuSolvePrepared,
     /// Fused packed LU factor and solve.
     LuFactorSolve,
+    /// Product of the thin Householder QR `Q` and a block.
+    HouseholderQrApplyQLeft,
 }
 
 impl Op {

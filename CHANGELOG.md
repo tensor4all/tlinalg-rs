@@ -22,9 +22,8 @@ New public names:
 Changed on an existing path (#162), below: the rounding of `householder::compact_factor*` on a team of
 two or more, and the bytes `compact_factor_workspace` asks for when the batch is not empty.
 
-Changed value (#171): `Op::HouseholderQrApplyQLeft` stands before `Op::Eigh`, so `op as usize` is one
-larger than in 0.17.1 for `Eigh`, `EighValues`, `Eig`, `EigValues`, `LuFactor`, `LuSolvePrepared` and
-`LuFactorSolve`. Names and `Op::as_str` are unchanged; code that stores the number must not mix versions.
+Added variant (#171): `Op` gains `HouseholderQrApplyQLeft` at the end, so the `as usize` values of the
+existing variants are unchanged from 0.17.1. Names and `Op::as_str` are unchanged.
 
 `householder` gains the compact-state operations that `tenferro-linalg` composed itself (#169):
 `append`, `from_factors`, `extract_r`, `q_columns` and `apply_q_left`, each batched, with a `*_into`
