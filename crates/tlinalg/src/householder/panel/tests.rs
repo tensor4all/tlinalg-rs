@@ -171,6 +171,65 @@ fn row_slabs_handle_extreme_columns() {
     assert!(run(&a, Way::Rows)[3 * len + 3].is_nan());
 }
 
+/// A panel whose entries are subnormal keeps every reflector on the team paths (`Region` and
+/// `Rows`), matching the sequential panel.
+#[test]
+fn team_panels_preserve_subnormal_columns() {
+    let (len, bs, threads) = (1024, CAP, 4);
+    let team = team_of(threads);
+    let run = |a: &[f64], way| factor_on(&team, threads, way, a, (len, bs), &|_, _| {});
+    let scale = f64::MIN_POSITIVE / 64.0;
+    let mut subnormal = matrix::<f64>(len, bs, 7);
+    subnormal.iter_mut().for_each(|x| *x *= scale);
+    let mut mixed = subnormal.clone();
+    for j in 0..bs {
+        // A tiny-normal head with a subnormal tail, as in the scalar-state test.
+        mixed[j * len] = f64::MIN_POSITIVE;
+    }
+    for a in [subnormal, mixed] {
+        let (want_packed, want_coeff) = run(&a, Way::Reflectors);
+        for way in [Way::Region, Way::Rows] {
+            let (packed, coeff) = run(&a, way);
+            if way == Way::Region {
+                assert!(
+                    packed == want_packed && coeff == want_coeff,
+                    "{way:?}: bits"
+                );
+            }
+            for j in 0..bs {
+                let (d, w) = (packed[j * len + j], want_packed[j * len + j]);
+                assert!(d.is_finite() && d != 0.0, "{way:?} {j}: {d:e}");
+                assert!(
+                    (d - w).abs() <= 1e-10 * w.abs(),
+                    "{way:?} {j}: {d:e} vs {w:e}"
+                );
+            }
+            // Scale the residual to order one before squaring: subnormal squares underflow.
+            let mut back = packed.clone();
+            for j in 0..bs {
+                back[j * len + j + 1..(j + 1) * len].fill(0.0);
+            }
+            let shape = ReflectorShape {
+                rows: len,
+                a_cols: bs,
+                cols: bs,
+                k: bs,
+            };
+            let (op, exec) = (Op::HouseholderQrQColumns, &mut Exec::serial());
+            apply_reflectors(op, shape, 1, &packed, &coeff, &mut back, false, exec).unwrap();
+            let inv = 1.0 / f64::MIN_POSITIVE;
+            let (mut err, mut norm) = (0.0_f64, 0.0_f64);
+            for (x, y) in back.iter().zip(&a) {
+                let (dx, dy) = ((x - y) * inv, y * inv);
+                err += dx * dx;
+                norm += dy * dy;
+            }
+            let got = err.sqrt() / norm.sqrt();
+            assert!(got <= 1e-10, "{way:?}: residual {got:e}");
+        }
+    }
+}
+
 /// A panic of any participant at any barrier reaches the caller, deadlocks nobody, and leaves the
 /// same team able to factor the next panel.
 #[test]
