@@ -40,9 +40,14 @@ pub(crate) fn weighted_muladds<T: ScalarEntity>(real_muladds: f64) -> f64 {
 
 /// Below this column length the factors are written element by element: a block write costs two
 /// library calls per column, 16 % of a 2 x 2 LU.
+///
+/// The block writers (`push_*_columns`) are separate functions that are never inlined, and the
+/// dispatchers in front of them are `#[inline]`: with both loops in one function the optimiser
+/// stops inlining it, and a batch of 2 x 2 items pays one call per factor.
 const BLOCK_FILL_MIN_ROWS: usize = 8;
 
 /// Push `rows x cols` elements, column-major, one by one.
+#[inline]
 fn push_elements<T>(
     out: &mut Sink<'_, T>,
     (rows, cols): (usize, usize),
@@ -83,6 +88,7 @@ fn work_column<'a, E>(mat: MatRef<'a, E>, col: usize) -> &'a [E] {
 
 /// Write the upper-trapezoidal `rows x cols` factor of the packed `mat`, with only the first
 /// `rank` rows kept.
+#[inline]
 pub(crate) fn push_upper<T: ScalarEntity>(
     out: &mut Sink<'_, T>,
     mat: MatRef<'_, T::Entity>,
@@ -98,6 +104,17 @@ pub(crate) fn push_upper<T: ScalarEntity>(
             }
         });
     }
+    push_upper_columns(out, mat, (rows, cols), rank);
+}
+
+/// [`push_upper`] by whole columns.
+#[inline(never)]
+fn push_upper_columns<T: ScalarEntity>(
+    out: &mut Sink<'_, T>,
+    mat: MatRef<'_, T::Entity>,
+    (rows, cols): (usize, usize),
+    rank: usize,
+) {
     for col in 0..cols {
         let kept = 0..rank.min(rows).min(col + 1);
         push_column(out, rows, work_column(mat, col), kept);
@@ -106,6 +123,7 @@ pub(crate) fn push_upper<T: ScalarEntity>(
 
 /// Write the unit-lower-trapezoidal factor of the packed `mat` with `cols` columns; the columns
 /// from `rank` on are zero.
+#[inline]
 pub(crate) fn push_unit_lower<T: ScalarEntity>(
     out: &mut Sink<'_, T>,
     mat: MatRef<'_, T::Entity>,
@@ -124,6 +142,18 @@ pub(crate) fn push_unit_lower<T: ScalarEntity>(
             }
         });
     }
+    push_unit_lower_columns(out, mat, cols, rank);
+}
+
+/// [`push_unit_lower`] by whole columns.
+#[inline(never)]
+fn push_unit_lower_columns<T: ScalarEntity>(
+    out: &mut Sink<'_, T>,
+    mat: MatRef<'_, T::Entity>,
+    cols: usize,
+    rank: usize,
+) {
+    let rows = mat.nrows();
     for col in 0..cols.min(rank) {
         push_column(out, rows, work_column(mat, col), col + 1..rows)[col] = T::parity(false);
     }
@@ -133,6 +163,7 @@ pub(crate) fn push_unit_lower<T: ScalarEntity>(
 /// Write the `n x n` permutation matrix with a one at `(row, perm[row])`, column-major.
 ///
 /// `perm_inv` is the inverse permutation, so column `col` has its one in row `perm_inv[col]`.
+#[inline]
 pub(crate) fn push_permutation<T: ScalarEntity>(out: &mut Sink<'_, T>, perm_inv: &[usize]) {
     let n = perm_inv.len();
     if n < BLOCK_FILL_MIN_ROWS {
@@ -144,6 +175,13 @@ pub(crate) fn push_permutation<T: ScalarEntity>(out: &mut Sink<'_, T>, perm_inv:
             }
         });
     }
+    push_permutation_columns(out, perm_inv);
+}
+
+/// [`push_permutation`] by whole columns.
+#[inline(never)]
+fn push_permutation_columns<T: ScalarEntity>(out: &mut Sink<'_, T>, perm_inv: &[usize]) {
+    let n = perm_inv.len();
     for &one_row in perm_inv {
         out.fill_zeroed(n)[one_row] = T::parity(false);
     }
