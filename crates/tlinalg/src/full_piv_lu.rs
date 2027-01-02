@@ -30,9 +30,11 @@ use faer::linalg::lu::full_pivoting::factor::FullPivLuParams;
 use faer::{MatMut, MatRef};
 use strided_view::RawStridedRef;
 
-use crate::batch::{self, fixed_out, same_batch, BatchedRef, Push, Sink, VecOut};
+use crate::batch::{self, fixed_out, same_batch, BatchedRef, Sink, VecOut};
 use crate::scalar::ScalarEntity;
-use crate::util::{checked_product, invalid, push_masked, push_permutation, weighted_muladds};
+use crate::util::{
+    checked_product, invalid, push_permutation, push_unit_lower, push_upper, weighted_muladds,
+};
 use crate::workspace::{bytes, faer_req, lane_requirement, total_of, zeros};
 use crate::{Error, FaerScalar, Op, Result};
 use tcontract_exec::Exec;
@@ -260,6 +262,15 @@ fn truncated_params<E: faer::traits::ComplexField>(
     params
 }
 
+/// The output chunks `P`, `L`, `U`, `Q` and the parity of one item.
+type FullPivSinks<'s, 'a, T> = (
+    &'s mut Sink<'a, T>,
+    &'s mut Sink<'a, T>,
+    &'s mut Sink<'a, T>,
+    &'s mut Sink<'a, T>,
+    &'s mut Sink<'a, T>,
+);
+
 /// Write one item's factors from the factored scratch: `P (m x m)`, the unit-lower `L (m x cap)`,
 /// the upper `U (cap x n)`, `Q (n x n)` and the parity. Columns `rank..cap` of `L` and rows
 /// `rank..cap` of `U` are written as zeros, so the trailing block faer leaves behind on an early
@@ -267,13 +278,7 @@ fn truncated_params<E: faer::traits::ComplexField>(
 /// untruncated factorization.
 #[allow(clippy::too_many_arguments)]
 fn push_factors<T: FaerScalar>(
-    (p, l, u, q, parity): (
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-    ),
+    (p, l, u, q, parity): FullPivSinks<'_, '_, T>,
     scratch: &FullPivScratch<'_, T::Entity>,
     m: usize,
     n: usize,
@@ -284,33 +289,15 @@ fn push_factors<T: FaerScalar>(
     debug_assert!(rank <= cap && cap <= m.min(n), "rank={rank} cap={cap}");
     push_permutation(p, scratch.row_perm_inv);
     let lu = scratch.lu.as_ref();
-    for col in 0..cap {
-        for row in 0..m {
-            l.push(if col >= rank {
-                T::default()
-            } else if row == col {
-                T::parity(false)
-            } else if row > col {
-                T::from_entity(lu[(row, col)])
-            } else {
-                T::default()
-            });
-        }
-    }
-    push_masked(u, lu, cap, n, |row, col| row < rank && row <= col);
+    push_unit_lower(l, lu, cap, rank);
+    push_upper(u, lu, (cap, n), rank);
     push_permutation(q, scratch.col_perm_inv);
     parity.push(T::parity(!transpositions.is_multiple_of(2)));
 }
 
 fn full_piv_lu_item<T: FaerScalar>(
     mat: MatRef<'_, T::Entity>,
-    (p, l, u, q, parity): (
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-    ),
+    (p, l, u, q, parity): FullPivSinks<'_, '_, T>,
     scratch: &mut FullPivScratch<'_, T::Entity>,
     par: faer::Par<'_>,
 ) {
@@ -323,15 +310,15 @@ fn full_piv_lu_item<T: FaerScalar>(
 /// One item of [`full_piv_lu_truncated_into`]: factor with the truncation, write the factors at
 /// capacity `cap` and the accepted rank.
 #[allow(clippy::type_complexity)]
-fn full_piv_lu_truncated_item<T: FaerScalar>(
+fn full_piv_lu_truncated_item<'a, T: FaerScalar>(
     mat: MatRef<'_, T::Entity>,
     (p, l, u, q, parity, rank_out): (
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<T>,
-        &mut impl Push<usize>,
+        &mut Sink<'a, T>,
+        &mut Sink<'a, T>,
+        &mut Sink<'a, T>,
+        &mut Sink<'a, T>,
+        &mut Sink<'a, T>,
+        &mut Sink<'_, usize>,
     ),
     scratch: &mut FullPivScratch<'_, T::Entity>,
     par: faer::Par<'_>,

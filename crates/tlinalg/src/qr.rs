@@ -25,10 +25,10 @@ use faer::dyn_stack::{MemStack, StackReq};
 use faer::{MatMut, MatRef};
 use strided_view::RawStridedRef;
 
-use crate::batch::{self, fixed_out, BatchedRef, FixedOut, Push, Sink, Slot, VecOut};
+use crate::batch::{self, fixed_out, BatchedRef, FixedOut, Sink, Slot, VecOut};
 use crate::estimate::{Estimate, Rates};
 use crate::scalar::ScalarEntity;
-use crate::util::{checked_product, invalid, push_masked, weighted_muladds};
+use crate::util::{checked_product, invalid, push_upper, weighted_muladds};
 use crate::workspace::{bytes, faer_req, lane_requirement, total_of, zeros};
 use crate::{FaerScalar, Op, Result};
 use tcontract_exec::Exec;
@@ -318,9 +318,9 @@ fn qr_req_factor<E: faer::traits::ComplexField>(
     }
 }
 
-fn push_factors<T: FaerScalar>(scratch: &QrScratch<'_, T::Entity>, r: &mut impl Push<T>) {
+fn push_factors<T: FaerScalar>(scratch: &QrScratch<'_, T::Entity>, r: &mut Sink<'_, T>) {
     let k = scratch.m.min(scratch.n);
-    push_masked(r, scratch.work_ref(), k, scratch.n, |row, col| row <= col);
+    push_upper(r, scratch.work_ref(), (k, scratch.n), k);
 }
 
 /// Write `conj(D)·R` into `r` directly as the upper triangle is copied out of `scratch.work`.
@@ -394,7 +394,7 @@ const PERMUTATION_IN_OUTPUT: bool = core::mem::size_of::<usize>() == core::mem::
 fn rank_revealing_qr_item<T: FaerScalar>(
     op: Op,
     mat: MatRef<'_, T::Entity>,
-    (q, r, permutation): (&mut Sink<'_, T>, &mut impl Push<T>, &mut Sink<'_, i64>),
+    (q, r, permutation): (&mut Sink<'_, T>, &mut Sink<'_, T>, &mut Sink<'_, i64>),
     scratch: &mut QrScratch<'_, T::Entity>,
     mut par: faer::Par<'_>,
 ) -> Result<()> {

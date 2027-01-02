@@ -469,6 +469,10 @@ impl<U> Sink<'_, U> {
 
     /// Write the next `len` elements as `value(0), ..., value(len - 1)` and return them, now
     /// initialised, for the kernel to update in place. Panics (safely) past the chunk end.
+    ///
+    /// Always inlined: for a 2 x 2 triangular solve the call costs 7 % of the item, and whether the
+    /// optimiser inlines it on its own changes with the codegen units of the host crate.
+    #[inline(always)]
     pub(crate) fn fill(&mut self, len: usize, mut value: impl FnMut(usize) -> U) -> &mut [U] {
         let start = self.pos;
         self.pos += len;

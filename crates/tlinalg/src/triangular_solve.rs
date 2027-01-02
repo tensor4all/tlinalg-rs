@@ -78,6 +78,7 @@ fn solve_in_place<E: faer::traits::ComplexField>(
 /// Left side: `B` is written straight into the item's output region (that write initialises it)
 /// and solved there in place. Right side: `B` is written there too and the transposed system is
 /// solved on the region's transposed view.
+#[inline]
 fn triangular_solve_item<T: FaerScalar>(
     a: MatRef<'_, T::Entity>,
     b: MatRef<'_, T::Entity>,
