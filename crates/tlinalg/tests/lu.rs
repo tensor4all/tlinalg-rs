@@ -31,7 +31,17 @@ fn permutation_sign(p: &[Complex64], n: usize) -> f64 {
 }
 
 fn lu_reconstructs<T: TestScalar + FaerScalar>() {
-    for (m, n) in [(4, 4), (5, 3), (3, 5), (1, 1)] {
+    // From 8 rows on the factors are written by whole columns, below that element by element.
+    for (m, n) in [
+        (4, 4),
+        (5, 3),
+        (3, 5),
+        (1, 1),
+        (8, 8),
+        (12, 9),
+        (9, 12),
+        (12, 5),
+    ] {
         let a = pivoting::<T>(m, n, 11);
         let (storage, strides, offset) = padded(&a, m, n);
         let dims = [m, n];
@@ -176,7 +186,17 @@ fn solve_singular_leaves_destination<T: TestScalar + FaerScalar>() {
 for_each_scalar!(solve_singular, solve_singular_leaves_destination);
 
 fn full_piv_reconstructs<T: TestScalar + FaerScalar>() {
-    for (m, n) in [(4, 4), (5, 3), (3, 5), (1, 1)] {
+    // From 8 rows on the factors are written by whole columns, below that element by element.
+    for (m, n) in [
+        (4, 4),
+        (5, 3),
+        (3, 5),
+        (1, 1),
+        (8, 8),
+        (12, 9),
+        (9, 12),
+        (12, 5),
+    ] {
         let a = pivoting::<T>(m, n, 19);
         let (storage, strides, offset) = padded(&a, m, n);
         let dims = [m, n];
