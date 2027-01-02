@@ -20,7 +20,9 @@ use strided_view::{RawStridedMut, RawStridedRef};
 
 use crate::batch::{self, fixed_out, same_batch, BatchedMut, BatchedRef, VecOut};
 use crate::scalar::ScalarEntity;
-use crate::util::{checked_product, invalid, push_masked, push_permutation, weighted_muladds};
+use crate::util::{
+    checked_product, invalid, push_permutation, push_unit_lower, push_upper, weighted_muladds,
+};
 use crate::workspace::{bytes, faer_req, lane_requirement, total_of, zeros};
 use crate::{Error, FaerScalar, Op, Result};
 use tcontract_exec::Exec;
@@ -124,18 +126,8 @@ fn lu_item<T: FaerScalar>(
     let transpositions = scratch.factor(mat, par);
     push_permutation(p, scratch.perm_inv);
     let lu = scratch.lu.as_ref();
-    for col in 0..k {
-        for row in 0..m {
-            l.push(if row == col {
-                T::parity(false)
-            } else if row > col {
-                T::from_entity(lu[(row, col)])
-            } else {
-                T::default()
-            });
-        }
-    }
-    push_masked(u, lu, k, n, |row, col| row <= col);
+    push_unit_lower(l, lu, k, k);
+    push_upper(u, lu, (k, n), k);
     parity.push(T::parity(transpositions % 2 != 0));
 }
 
