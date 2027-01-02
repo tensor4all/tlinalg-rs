@@ -277,6 +277,7 @@ type FullPivSinks<'s, 'a, T> = (
 /// stop (the Schur complement) never reaches an output; `rank == cap == min(m, n)` is the
 /// untruncated factorization.
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn push_factors<T: FaerScalar>(
     (p, l, u, q, parity): FullPivSinks<'_, '_, T>,
     scratch: &FullPivScratch<'_, T::Entity>,

@@ -318,6 +318,8 @@ fn qr_req_factor<E: faer::traits::ComplexField>(
     }
 }
 
+/// Always inlined, like the factor writer it calls (see `util::push_upper`).
+#[inline(always)]
 fn push_factors<T: FaerScalar>(scratch: &QrScratch<'_, T::Entity>, r: &mut Sink<'_, T>) {
     let k = scratch.m.min(scratch.n);
     push_upper(r, scratch.work_ref(), (k, scratch.n), k);

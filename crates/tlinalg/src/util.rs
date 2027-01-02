@@ -42,12 +42,13 @@ pub(crate) fn weighted_muladds<T: ScalarEntity>(real_muladds: f64) -> f64 {
 /// library calls per column, 16 % of a 2 x 2 LU.
 ///
 /// The block writers (`push_*_columns`) are separate functions that are never inlined, and the
-/// dispatchers in front of them are `#[inline]`: with both loops in one function the optimiser
-/// stops inlining it, and a batch of 2 x 2 items pays one call per factor.
+/// dispatchers in front of them always are: with both loops in one function, or with a plain
+/// `#[inline]`, the optimiser leaves some of them out of line and a batch of 2 x 2 items pays one
+/// call per factor.
 const BLOCK_FILL_MIN_ROWS: usize = 8;
 
 /// Push `rows x cols` elements, column-major, one by one.
-#[inline]
+#[inline(always)]
 fn push_elements<T>(
     out: &mut Sink<'_, T>,
     (rows, cols): (usize, usize),
@@ -88,7 +89,7 @@ fn work_column<'a, E>(mat: MatRef<'a, E>, col: usize) -> &'a [E] {
 
 /// Write the upper-trapezoidal `rows x cols` factor of the packed `mat`, with only the first
 /// `rank` rows kept.
-#[inline]
+#[inline(always)]
 pub(crate) fn push_upper<T: ScalarEntity>(
     out: &mut Sink<'_, T>,
     mat: MatRef<'_, T::Entity>,
@@ -123,7 +124,7 @@ fn push_upper_columns<T: ScalarEntity>(
 
 /// Write the unit-lower-trapezoidal factor of the packed `mat` with `cols` columns; the columns
 /// from `rank` on are zero.
-#[inline]
+#[inline(always)]
 pub(crate) fn push_unit_lower<T: ScalarEntity>(
     out: &mut Sink<'_, T>,
     mat: MatRef<'_, T::Entity>,
@@ -163,7 +164,7 @@ fn push_unit_lower_columns<T: ScalarEntity>(
 /// Write the `n x n` permutation matrix with a one at `(row, perm[row])`, column-major.
 ///
 /// `perm_inv` is the inverse permutation, so column `col` has its one in row `perm_inv[col]`.
-#[inline]
+#[inline(always)]
 pub(crate) fn push_permutation<T: ScalarEntity>(out: &mut Sink<'_, T>, perm_inv: &[usize]) {
     let n = perm_inv.len();
     if n < BLOCK_FILL_MIN_ROWS {
