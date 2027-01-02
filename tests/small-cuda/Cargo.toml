@@ -1,0 +1,21 @@
+# Standalone until the small_qr kernel binding has an upstream revision.
+[workspace]
+
+[package]
+name = "small-cuda-integration"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[test]]
+name = "small_cuda_device"
+path = "device.rs"
+
+[dev-dependencies]
+tlinalg-gpu = { path = "../../crates/tlinalg-gpu", features = ["cuda"] }
+t4a-cuda-kernels = { path = "../../../t4a-cuda-kernels" }
+num-complex = "0.4"
+cudarc = { version = "=0.19.8", default-features = false, features = ["std","driver","dynamic-loading","cuda-12060","nvrtc"] }
+
+[profile.test]
+debug = 0
