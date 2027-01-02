@@ -402,6 +402,74 @@ for_each_scalar!(
     a_zero_matrix_has_rank_zero_once_an_option_is_set
 );
 
+fn a_truncated_rank_is_zero_filled_from_eight_rows_on<T: TestScalar + FaerScalar>() {
+    // Factors with 8 rows or more are written by whole columns, and here the rank stays below the
+    // capacity, so the columns of `L` and the rows of `U` past the rank must be zero, not what the
+    // factorization left in its work matrix. `max_rank = 6` makes `L` (10 rows) take the column
+    // route and `U` (6 rows) the element route; rank 0 is the all-zero matrix.
+    let by_tolerance = FullPivLuTruncation {
+        rel_tol: Some(T::TOL),
+        ..Default::default()
+    };
+    let capped = FullPivLuTruncation {
+        max_rank: Some(6),
+        ..by_tolerance
+    };
+    let zero_block = FullPivLuTruncation {
+        abs_tol: Some(0.0),
+        ..Default::default()
+    };
+    for (m, n, rank, cap, truncation) in [
+        (10, 10, 3, 10, by_tolerance),
+        (10, 10, 3, 6, capped),
+        (12, 9, 4, 9, by_tolerance),
+        (9, 12, 4, 9, by_tolerance),
+        (8, 8, 0, 8, zero_block),
+    ] {
+        let what = format!("{m}x{n} rank {rank} capacity {cap}");
+        let a = if rank == 0 {
+            vec![T::default(); m * n]
+        } else {
+            rank_r::<T>(m, n, rank, 2)
+        };
+        let (dims, strides) = ([m, n], [1, m as isize]);
+        let view = RawStridedRef::new(&a, &dims, &strides, 0).unwrap();
+        let t = truncated(view, truncation, &mut Exec::serial()).unwrap();
+        assert_eq!(t.rank, [rank], "{what}");
+        assert_eq!(
+            (t.p.len(), t.l.len(), t.u.len(), t.q.len()),
+            (m * m, m * cap, cap * n, n * n),
+            "{what}"
+        );
+        let wa = widen(&a);
+        let residual = check_item(
+            &wa,
+            (
+                &widen(&t.p),
+                &widen(&t.l),
+                &widen(&t.u),
+                &widen(&t.q),
+                t.parity[0].to_c64().re,
+            ),
+            m,
+            n,
+            cap,
+            rank,
+            &what,
+        );
+        let scale = wa.iter().map(|v| v.norm()).fold(1.0, f64::max);
+        let worst = residual.iter().map(|v| v.norm()).fold(0.0, f64::max);
+        assert!(
+            worst <= 10.0 * T::TOL * scale,
+            "{what}: reconstruction residual {worst} (scale {scale})"
+        );
+    }
+}
+for_each_scalar!(
+    truncated_rank_from_eight_rows,
+    a_truncated_rank_is_zero_filled_from_eight_rows_on
+);
+
 #[test]
 fn a_non_finite_item_ignores_the_tolerances() {
     // faer's rule: a NaN or infinity disables the tolerances, so the rank is the capacity and a

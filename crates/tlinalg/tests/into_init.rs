@@ -112,7 +112,7 @@ fn uninit<T>(len: usize) -> Vec<MaybeUninit<T>> {
     (0..len).map(|_| MaybeUninit::uninit()).collect()
 }
 
-const SHAPES: [(usize, usize); 6] = [(1, 1), (4, 4), (6, 3), (3, 6), (0, 3), (3, 0)];
+const SHAPES: [(usize, usize); 7] = [(1, 1), (4, 4), (6, 3), (3, 6), (9, 9), (0, 3), (3, 0)];
 const BATCHES: [usize; 3] = [0, 1, 3];
 
 /// Purpose: every sentinel element is overwritten, bit for bit, with the `*_into` route's output.
