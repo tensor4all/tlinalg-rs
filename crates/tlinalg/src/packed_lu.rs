@@ -435,6 +435,11 @@ pub fn factor_into<T: FaerScalar>(
     let (lanes, per_lane) = requirement.unwrap_or((1, 0));
     batch::check_workspace(op, workspace, per_lane, lanes)?;
     if matrix_len == 0 || batch == 0 {
+        // An empty-core matrix has nothing to swap: the permutation is the identity, so each
+        // batch item's parity is +1 (tlinalg-rs#177). `k = min(m, n) = 0` leaves `pivots` empty.
+        for item in parity.iter_mut() {
+            *item = T::parity(false);
+        }
         return Ok(());
     }
     batch::run(

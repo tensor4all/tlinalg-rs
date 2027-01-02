@@ -263,6 +263,67 @@ fn empty_batches_and_empty_rhs_are_accepted() {
 }
 
 #[test]
+fn empty_core_matrices_write_identity_parity() {
+    for (m, n) in [(0, 3), (3, 0)] {
+        for batch in [1, 3] {
+            let mut lu: Vec<f64> = Vec::new();
+            let mut pivots: Vec<i32> = Vec::new();
+            let mut parity = vec![7.0_f64; batch];
+            factor_chunk(
+                Op::LuFactor,
+                m,
+                n,
+                &mut lu,
+                &mut pivots,
+                &mut parity,
+                &mut Exec::serial(),
+            )
+            .unwrap();
+            assert_eq!(lu, Vec::<f64>::new(), "{m}x{n} batch={batch} lu");
+            assert_eq!(pivots, Vec::<i32>::new(), "{m}x{n} batch={batch} pivots");
+            assert_eq!(parity, vec![1.0_f64; batch], "{m}x{n} batch={batch} parity");
+        }
+    }
+}
+
+#[test]
+fn empty_and_nonempty_batches_keep_their_own_parity() {
+    // An empty-core batch next to a non-empty one in the same test: the empty batch gets the
+    // identity parity, and the non-empty batch still gets its factored parity.
+    let mut empty_parity = vec![7.0_f64; 2];
+    factor_chunk(
+        Op::LuFactor,
+        0,
+        2,
+        &mut [],
+        &mut [],
+        &mut empty_parity,
+        &mut Exec::serial(),
+    )
+    .unwrap();
+    assert_eq!(empty_parity, vec![1.0_f64; 2]);
+
+    let n = 2;
+    let batch = 2;
+    let a = matrix(n);
+    let mut packed: Vec<f64> = a.iter().copied().cycle().take(n * n * batch).collect();
+    let mut pivots = vec![0i32; n * batch];
+    let mut parity = vec![7.0_f64; batch];
+    factor_chunk(
+        Op::LuFactor,
+        n,
+        n,
+        &mut packed,
+        &mut pivots,
+        &mut parity,
+        &mut Exec::serial(),
+    )
+    .unwrap();
+    let (_, _, single_parity) = factor_one(&a, n);
+    assert_eq!(parity, vec![single_parity; batch]);
+}
+
+#[test]
 fn prepared_solve_recovers_a_known_solution_for_every_flag_combination() {
     let n = 4;
     let a = matrix(n);
